@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         音乐条目显示各曲目参与制作人员信息 ++
 // @namespace    org.sakarin.bgm.music.staff.patch.display
-// @version      0.1.10
+// @version      0.1.11
 // @description  为 Bangumi 音乐条目曲目列表显示制作人员补丁；并显示 Disc 命名 / 品番 / 播放时长（合自「音乐条目 Disc 信息增强」）
 // @author       GPT / SilenceAkarin
 // @match        https://chii.in/subject/*
@@ -21,6 +21,21 @@
     const WORKER_URL = "https://worker.sakarin724.top";
 
     const EPINFO_TRACK_KEY = "__epinfo__";
+
+    /** patchMap 里是否有逐曲目（非条目级 epinfo）的补丁 */
+    function hasTrackLevelPatchMap(patchMap) {
+        return Object.keys(patchMap || {}).some(key => key !== EPINFO_TRACK_KEY);
+    }
+
+    /**
+     * repo 数据是否「只有条目级 epinfo」：
+     * 有 patch、但没有任何逐曲目补丁。这种 data 下曲目级的 credits 根本不存在，
+     * 条目级信息本身已经由维基的「制作人员」显示，所以曲目列表顶部不再渲染。
+     */
+    function isEpinfoOnlyRepoPatch(patchMap) {
+        const keys = Object.keys(patchMap || {});
+        return keys.length > 0 && !hasTrackLevelPatchMap(patchMap);
+    }
 
     const DATA_URL_BUILDERS = [
         subjectId => `https://raw.githubusercontent.com/nightStarLights/bangumi-wiki-staff-display-fix/main/data/${subjectId}.json?ts=${Date.now()}`,
@@ -1526,8 +1541,10 @@
         let absorbed = false;
 
         // 全局（条目级）
+        // repo 只有条目级 epinfo 时本组件不渲染顶部块，也就不需要吸收别的组件那一份，
+        // 否则吸收后会被重新渲染回来
         const globalRows = STAFF_DISPLAY_RUNTIME.baseGlobalEpinfoRows || [];
-        if (!globalRows.length) {
+        if (!globalRows.length && !isEpinfoOnlyRepoPatch(STAFF_DISPLAY_RUNTIME.patchMap)) {
             const foreignGlobal = Array.from(list.children)
                 .find(el => isEpinfoElement(el) && !isOwnedEpinfo(el));
 
@@ -2808,7 +2825,11 @@
             return;
         }
 
-        const globalPatch = patchMap?.[EPINFO_TRACK_KEY] || null;
+        // repo 只有条目级 epinfo 时不渲染顶部条目级块（条目级信息已在侧栏「制作人员」里）；
+        // 此时传 null 只按 base 还原页面原有内容
+        const globalPatch = isEpinfoOnlyRepoPatch(patchMap)
+            ? null
+            : (patchMap?.[EPINFO_TRACK_KEY] || null);
         rebuildGlobalEpinfo(globalPatch, globalMap);
 
         for (const [trackKey, li] of trackRows) {
@@ -4095,9 +4116,10 @@
 
         if (data) {
             patchMap = buildPatchMapFromData(data);
-            hasRepoPatch = Object.keys(patchMap).length > 0;
+            // 「++」只代表应用了逐曲目补丁；只有条目级 epinfo 时不算
+            hasRepoPatch = hasTrackLevelPatchMap(patchMap);
 
-            if (!hasRepoPatch) {
+            if (!Object.keys(patchMap).length) {
                 console.warn("[staff-display] patchMap is empty:", subjectId, data);
             }
         } else {

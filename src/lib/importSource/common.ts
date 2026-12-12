@@ -118,19 +118,27 @@ export interface CreditLineCandidate {
 }
 
 export interface CreditReviewTrack {
+    /** 曲目 ID；条目级（专辑）那一节恒为 0，见 `kind` */
     songId: number;
     title: string;
     lines: CreditLineCandidate[];
-    /** 整首歌词纯文本（已去时间戳/逐字标记），供确认窗口对照；取不到则为空串 */
+    /** 整首歌词/整段简介的纯文本（已去时间戳/逐字标记），供确认窗口对照；取不到则为空串 */
     lyric?: string;
+    /** 'album' = 这一节是条目级 credits（专辑简介里的制作人员），`songId` 恒为 0 */
+    kind?: 'album';
+    /** 在源站打开这一节的页面（曲目页 / 专辑页）；缺省则窗口不提供跳转 */
+    url?: string;
 }
 
 export interface CreditReviewData {
     tracks: CreditReviewTrack[];
+    /** 来源名（`网易云音乐` / `QQ 音乐`），窗口里的跳转链接用它做标签 */
+    sourceName?: string;
 }
 
-/** 确认窗口的产出：每首曲目最终采用的职员 */
+/** 确认窗口的产出：每首曲目（以及条目级那一节）最终采用的职员 */
 export interface CreditReviewDecision {
+    /** 曲目 ID；0 = 条目级（专辑）那一节，写入曲目信息的条目级 credits */
     songId: number;
     credits: Credits;
 }

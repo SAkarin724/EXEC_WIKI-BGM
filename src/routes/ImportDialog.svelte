@@ -7,6 +7,7 @@
 	import { Melonbooks } from '$lib/importSource/melonbooks';
 	import { MusicBrainz } from '$lib/importSource/musicbrainz';
 	import { Netease } from '$lib/importSource/netease';
+	import { QQMusic } from '$lib/importSource/qqmusic';
 	import { TanocStore } from '$lib/importSource/tanocstore';
 	import { TowerJp } from '$lib/importSource/towerjp';
 	import { VocaDB } from '$lib/importSource/vocadb';
@@ -23,7 +24,7 @@
 	let importURL = $state('');
 	let currentSourceOptions: Record<string, any> = $state({});
 	let currentResolvedTitle: Promise<string> | null = $state(null);
-	/** 有源需要人工确认（目前是网易云的歌词头）时，挂起 apply 打开确认窗口 */
+	/** 有源需要人工确认（目前是网易云 / QQ 音乐的歌词头与专辑简介）时，挂起 apply 打开确认窗口 */
 	let reviewRequest = $state<{
 		data: CreditReviewData;
 		resolve: (decisions: CreditReviewDecision[] | null) => void;
@@ -38,7 +39,8 @@
 		new TanocStore(),
 		new Melonbooks(),
 		new LinkCore(),
-		new Netease()
+		new Netease(),
+		new QQMusic()
 	];
 	let currentSource: ImportSource | null | undefined = $derived.by(() => {
 		if (!importURL) return null;

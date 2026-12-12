@@ -6,7 +6,7 @@
  *
  * - `lang-rkgk.ts`：生成 `乐器-` 系列补全项（boost 仍被压到最低，不干扰职位搜索）；
  * - `lint-rkgk.ts`：判断被当成职位写出来的乐器名（`Guitar：某人` → 建议改成 `乐器`）；
- * - `importSource/netease.ts`：把歌词头里的乐器标签（`巴扬 Bayan`）自动识别成子职位。
+ * - `importSource/lyricCredits.ts`：把歌词头 / 专辑简介里的乐器标签（`巴扬 Bayan`）自动识别成子职位。
  *
  * 英文/日文表原样迁自 lang-rkgk（那是站点既有的写法），中文表按语义逐条配对，
  * 另外收了几个只在中文语境里出现的专名（巴扬、巴拉莱卡琴…）。两表只做精确匹配，
@@ -148,6 +148,18 @@ export const INSTRUMENT_NAMES: readonly string[] = Array.from(
     new Set([...INSTRUMENT_NAMES_EN, ...INSTRUMENT_NAMES_ZH])
 );
 
+/**
+ * 英文单复数 / 近义写法 → 上表里的规范名。
+ * 只参与识别，不进补全表：站上写出来的仍是 `乐器-Drums`，不会多出一个 `乐器-Drum`。
+ */
+const INSTRUMENT_ALIAS_EN: Record<string, string> = {
+    drum: "Drums",
+    percussions: "Percussion",
+};
+
+/** `Violin Solo` / `Guitar Solo`：solo 只是「独奏」修饰，乐器本体在它前面 */
+const RE_SOLO_SUFFIX = /\s+solo$/i;
+
 /** 泛指类条目不参与自动识别（人工在窗口里仍可选） */
 const GENERIC_NAMES = new Set(["Other Instruments", "その他の楽器", "其他乐器"]);
 
@@ -157,17 +169,23 @@ const ZH_NAMES = new Set(INSTRUMENT_NAMES_ZH);
 /**
  * 乐器标签 -> `乐器-<乐器名>`，识别不了返回 null。
  *
- * 中文优先：标签已经被 netease 归一成中文（`巴扬 Bayan` → `巴扬`），
+ * 中文优先：标签已经被归一成中文（`巴扬 Bayan` → `巴扬`），
  * 只有在纯英文/日文写法时才会落到英文表，输出站点既有的英文名（`乐器-Guitar`）。
+ * 英文单复数（`Drum`）与「独奏」修饰（`Violin Solo`）先归一再查。
  */
 export function instrumentRole(label: string): string | null {
+    return lookupInstrument(label) ?? lookupInstrument(label.replace(RE_SOLO_SUFFIX, ""));
+}
+
+function lookupInstrument(label: string): string | null {
     const text = label.trim();
     if (!text) return null;
 
     const zh = INSTRUMENT_ALIAS_ZH[text] ?? (ZH_NAMES.has(text) ? text : null);
     if (zh && !GENERIC_NAMES.has(zh)) return `乐器-${zh}`;
 
-    const en = EN_BY_LOWER.get(text.toLowerCase());
+    const lower = text.toLowerCase();
+    const en = EN_BY_LOWER.get((INSTRUMENT_ALIAS_EN[lower] ?? text).toLowerCase());
     if (en && !GENERIC_NAMES.has(en)) return `乐器-${en}`;
 
     return null;

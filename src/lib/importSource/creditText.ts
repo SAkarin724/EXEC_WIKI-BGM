@@ -1,6 +1,6 @@
 import { INSTRUMENT_NAMES } from '$lib/instruments';
 import { orderedEntries } from '$lib/bangumiUtils';
-import { FORMAL_ROLES, lookupLyricRole, toChineseCreatorName } from './netease';
+import { FORMAL_ROLES, lookupLyricRole, toChineseCreatorName } from './lyricCredits';
 import { PREFIXABLE_ROLES } from './common';
 import type { CreditCandidateFlag, Credits } from './common';
 
@@ -39,7 +39,7 @@ export function displayRole(roleId: string): string {
 	return roleId.startsWith('custom-') ? roleId.slice(7) : roleId;
 }
 
-/** 与 `netease.ts` 切人名用同一套分隔符，额外容忍半角/全角逗号（人工手填常用） */
+/** 与 `lyricCredits.ts` 切人名用同一套分隔符，额外容忍半角/全角逗号（人工手填常用） */
 export function splitNames(text: string): string[] {
 	return Array.from(
 		new Set(

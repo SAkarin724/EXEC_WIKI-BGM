@@ -16,12 +16,11 @@
 		type CreditRow
 	} from '$lib/importSource/creditText';
 	import { orderedEntries } from '$lib/bangumiUtils';
-	import { SONG_PAGE } from '$lib/importSource/netease';
 	import Button from './Button.svelte';
 	import { nameEscape } from './trackInfoWriter';
 
 	/**
-	 * 歌词头 credits 的人工确认窗口（主从分屏：左侧找曲目，右侧按行改「职位：人名」）。
+	 * 歌词头 / 专辑简介 credits 的人工确认窗口（主从分屏：左侧找曲目，右侧按行改「职位：人名」）。
 	 *
 	 * 右栏有编辑与预览两种状态：编辑态每行一个输入框（回车插行、空行退格删行、
 	 * 整段粘贴自动拆行、改动行标黄），点歌词里的职位行能定位到对应行；
@@ -29,6 +28,9 @@
 	 * 再用导入共用的 `nameEscape` 渲染，所以预览行序 = 曲目信息里的行序。
 	 * 录入仍走 `toRoleId`（`竹笛` → `乐器-竹笛`、`人声` → `声乐-人声`），
 	 * 与自动识别共用同一套职位映射。
+	 *
+	 * 来源可以给一节 `kind: 'album'`（QQ 音乐专辑简介里的制作人员）：它不属于任何曲目，
+	 * 确认后写进条目级 credits，所以序号位置显示「专辑」、跳转指向专辑页。
 	 */
 	interface DeletedRow {
 		id: number;
@@ -43,6 +45,10 @@
 		songId: number;
 		title: string;
 		lyric: string;
+		/** 条目级那一节（专辑简介里的制作人员）：没有曲序，跳转指向专辑页 */
+		isAlbum: boolean;
+		/** 在源站打开这一节对应的页面；来源没给就不显示跳转 */
+		url?: string;
 		rows: CreditRow[];
 		/** 自动识别结果快照，点「恢复识别」时还原 */
 		autoRows: { text: string; raw: string | null; flag?: CreditCandidateFlag | null }[];
@@ -76,6 +82,9 @@
 		oncancel: () => void;
 	}
 	let { data, onconfirm, oncancel }: Props = $props();
+
+	/** 跳转链接的来源名（`网易云音乐` / `QQ 音乐`） */
+	const sourceName = $derived(data.sourceName ?? '源站');
 
 	let show = $state(true);
 	let settled = $state(false);
@@ -128,6 +137,8 @@
 				songId: track.songId,
 				title: track.title,
 				lyric: track.lyric ?? '',
+				isAlbum: track.kind === 'album',
+				url: track.url,
 				rows: autoRows.map((auto) => ({
 					id: nextRowId++,
 					text: auto.text,
@@ -193,6 +204,17 @@
 				);
 			})
 	);
+
+	/**
+	 * 曲序：小节在 `sections` 里的位置 -> 第几首曲目。
+	 * 专辑那一节（`kind: 'album'`）不占曲序，否则曲目编号会整体偏移一位。
+	 */
+	function trackOrder(index: number): number {
+		return sections.slice(0, index + 1).filter((section) => !section.isAlbum).length;
+	}
+
+	/** 曲目数（不含条目级那一节），头部与左栏底部的「N 曲」都用它 */
+	const trackCount = $derived(sections.filter((section) => !section.isAlbum).length);
 
 	/**
 	 * 预览：按 `formatCreditsInputOrder` 的同一套构造写出本曲的职位行
@@ -379,12 +401,12 @@
 		<button
 			class="flex-shrink-0 rounded-md border border-bgm-grey/25 bg-white px-2 py-0.5 text-[0.7rem] text-bgm-darkgrey cursor-pointer hover:border-bgm-pink"
 			onclick={() => (listOpen = !listOpen)}
-			aria-expanded={listOpen}>曲目 {currentIndex + 1}/{sections.length}</button
+			aria-expanded={listOpen}>{current?.isAlbum ? '专辑' : `曲目 ${trackOrder(currentIndex)}/${trackCount}`}</button
 		>
 	{/if}
 	<h2 class="text-bgm-pink text-lg flex-shrink-0">歌词里的词曲信息</h2>
 		<p class="text-[0.7rem] text-bgm-grey min-w-0 flex-1 truncate">
-			黄色是本曲改动 · 点歌词里的职位行可跳到对应行 · 站内没有的职位写成 custom-中文职位
+			黄色是本节改动 · 点歌词里的职位行可跳到对应行 · 站内没有的职位写成 custom-中文职位
 		</p>
 		<div class="inline-flex items-center rounded-full bg-bgm-grey/12 p-0.5 text-[0.72rem] flex-shrink-0">
 			<button
@@ -401,7 +423,7 @@
 			>
 		</div>
 		<div class="flex items-center gap-1.5 text-[0.72rem] text-bgm-grey tabular-nums flex-shrink-0">
-			<span>{sections.length} 曲</span>
+			<span>{trackCount} 曲</span>
 			<span class="text-bgm-grey/40">·</span>
 			<span>{totals.written} 条</span>
 			{#if totals.changed > 0}
@@ -462,7 +484,7 @@
 						>
 							<span class="flex items-baseline gap-1">
 								<span class="text-[0.62rem] text-bgm-grey tabular-nums"
-									>{String(index + 1).padStart(2, '0')}</span
+									>{section.isAlbum ? '专辑' : String(trackOrder(index)).padStart(2, '0')}</span
 								>
 								<span
 									class="text-[0.74rem] truncate {active
@@ -489,14 +511,16 @@
 								{/if}
 							</span>
 						</button>
-						<a
-							class="flex-shrink-0 px-1 pt-1.5 text-[0.68rem] text-bgm-teal no-underline opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-							href={SONG_PAGE + section.songId}
-							target="_blank"
-							rel="noopener noreferrer"
-							title="在网易云打开这首曲目"
-							aria-label="在网易云打开这首曲目">↗</a
-						>
+						{#if section.url}
+							<a
+								class="flex-shrink-0 px-1 pt-1.5 text-[0.68rem] text-bgm-teal no-underline opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+								href={section.url}
+								target="_blank"
+								rel="noopener noreferrer"
+								title="在{sourceName}打开{section.isAlbum ? '这张专辑' : '这首曲目'}"
+								aria-label="在{sourceName}打开{section.isAlbum ? '这张专辑' : '这首曲目'}">↗</a
+							>
+						{/if}
 					</li>
 				{/each}
 				{#if visible.length === 0}
@@ -504,26 +528,30 @@
 				{/if}
 			</ul>
 			<div class="px-2 py-1.5 text-[0.65rem] text-bgm-grey border-t border-bgm-grey/15">
-				{visible.length} / {sections.length} 曲
+				{visible.filter(({ section }) => !section.isAlbum).length} / {trackCount} 曲
 			</div>
 		</aside>
 
 		<!-- 右栏 -->
 		<section class="flex-1 min-w-0 min-h-0 flex flex-col">
 			{#if current && currentInfo}
-				<!-- 曲目头部：序号 + 曲名 + 网易云 + 恢复识别 -->
+				<!-- 曲目头部：序号 + 曲名 + 源站跳转 + 恢复识别 -->
 				<header class="px-3 py-2 border-b border-bgm-grey/15 flex items-center gap-2 flex-shrink-0">
 					<span class="text-[0.7rem] text-bgm-grey tabular-nums flex-shrink-0"
-						>第 {String(currentIndex + 1).padStart(2, '0')} 曲</span
+						>{current.isAlbum
+							? '专辑'
+							: `第 ${String(trackOrder(currentIndex)).padStart(2, '0')} 曲`}</span
 					>
 					<h3 class="text-sm font-medium text-bgm-darkgrey truncate min-w-0">{current.title}</h3>
-					<a
-						class="text-[0.7rem] text-bgm-teal no-underline hover:underline whitespace-nowrap flex-shrink-0"
-						href={SONG_PAGE + current.songId}
-						target="_blank"
-						rel="noopener noreferrer"
-						title="在网易云打开这首曲目">网易云 ↗</a
-					>
+					{#if current.url}
+						<a
+							class="text-[0.7rem] text-bgm-teal no-underline hover:underline whitespace-nowrap flex-shrink-0"
+							href={current.url}
+							target="_blank"
+							rel="noopener noreferrer"
+							title="在{sourceName}打开{current.isAlbum ? '这张专辑' : '这首曲目'}">{sourceName} ↗</a
+						>
+					{/if}
 					<div class="ml-auto flex items-center gap-3 text-[0.7rem] flex-shrink-0">
 						{#if currentInfo.changed > 0}
 							<button
@@ -634,7 +662,9 @@
 				{:else}
 					<div class="flex-1 min-h-0 flex flex-col">
 						<p class="mx-3 mt-2 text-[0.68rem] text-bgm-grey flex-shrink-0">
-							以下职位行连同顺序会原样写进本曲的曲目信息；时长、注释、艺术家由导入流程另补
+							以下职位行连同顺序会原样写进{current.isAlbum
+								? '条目级制作人员'
+								: '本曲的曲目信息（时长、注释、艺术家由导入流程另补）'}。
 						</p>
 						<div
 							class="flex-1 min-h-0 mx-3 mb-2 mt-1 overflow-y-auto rounded-md border border-bgm-grey/25 bg-white px-2.5 py-2"
@@ -664,7 +694,7 @@
 				<footer
 					class="px-3 py-1.5 border-t border-bgm-grey/15 flex items-center gap-2 text-[0.65rem] text-bgm-grey flex-wrap flex-shrink-0"
 				>
-					<span class="tabular-nums">本曲写入 {currentInfo.written} 条</span>
+					<span class="tabular-nums">{current.isAlbum ? '本专辑写入' : '本曲写入'} {currentInfo.written} 条</span>
 					{#if currentInfo.custom > 0}
 						<span class="text-bgm-grey/40">·</span>
 						<span class="tabular-nums">{currentInfo.custom} 条自定义职位</span>

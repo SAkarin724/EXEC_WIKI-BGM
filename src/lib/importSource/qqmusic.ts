@@ -34,9 +34,25 @@ import { albumBilingual, cleanIntro, quoteLabel, TYPE2FORMAT, trackTitleOf, type
  *    LRC；Instrumental 曲目直接返回一段没有时间戳的纯文本 credits 块，首行是
  *    「曲名（Instrumental）」，`乐器独奏 Solo：` 这类空人名的分组标签后面才是乐器行。
  *
+ * 粘贴的链接可以是专辑页（`/albumDetail/<id|mid>`、`?albummid=`、`?albumId=`），也可以是
+ * 移动端分享短链（`c*.y.qq.com/base/fcgi-bin/u?__=…`）。短链要先跟一次 302 才知道指向
+ * 哪张专辑，而浏览器读不到 `Location`，所以由部署的 `/share?url=` 还原。分享出来的是单曲
+ * 链接时不支持导入（和网易云一致）。
+ *
  * 职位别名表与曲名规则在 `importSource/lyricCredits.ts` 与 `importSource/titles.ts`
  * （与网易云共用）。
  */
+/**
+ * 专辑链接：`/albumDetail/<id|mid>`、老版 `/n/yqq/album/<mid>.html`，
+ * 以及移动端分享页的 `?albummid=` / `?albumId=` / `?album_id=`。
+ * 纯数字是专辑 ID（API 对十进制串走 `albumId`），其余是 MID。
+ */
+const RE_ALBUM_URL =
+    /^https?:\/\/(?:i\d*\.)?y\.qq\.com\/.*?(?:album(?:Detail)?\/|[?&#]album(?:mid|_?id)=)([0-9A-Za-z]{6,})/i;
+
+/** 移动端分享短链：`c[数字].y.qq.com/base/fcgi-bin/u?__=<code>`，跳转目标只能由服务端跟出来 */
+const RE_SHARE_URL = /^https?:\/\/(?:c\d*\.)?y\.qq\.com\/base\/fcgi-bin\/u[?]/i;
+
 const QQMUSIC_API = "https://qqmusicapi.sakarin724.top";
 
 /** 导入后写进「链接」字段的专辑页（与用户粘贴的形态无关） */
@@ -53,6 +69,9 @@ const LYRIC_CONCURRENCY = 4;
 
 /** 单请求上限：线上部署冷启动就能耗掉十几秒，个别请求会一直不回 */
 const REQUEST_TIMEOUT_MS = 30000;
+
+/** 分享短链解析上限：服务端自己最多花 20s 跟跳转，留足余量再判定超时 */
+const SHARE_TIMEOUT_MS = 45000;
 
 /** 曲目表首页的请求条数；上游会截到自己上限，实际返回条数就是分页步长 */
 const SONGS_PAGE_SIZE = 100;
@@ -118,9 +137,11 @@ class FatalImportError extends Error {}
 
 export class QQMusic implements ImportSource {
     name = "QQ 音乐";
-    // 覆盖 y.qq.com/n/ryqq_v2/albumDetail/<mid>、/n/ryqq/albumDetail/<mid>、
+    // 覆盖 y.qq.com/n/ryqq_v2/albumDetail/<id|mid>、/n/ryqq/albumDetail/<mid>、
     // /n/yqq/album/<mid>.html、/#/albumDetail/<mid>、i*.y.qq.com/...album.html?albummid=<mid>
-    match = /^https?:\/\/(?:i\d*\.)?y\.qq\.com\/.*?(?:album(?:Detail)?\/|[?&#]albummid=)([0-9A-Za-z]{6,})/i;
+    // 或 ?albumId=<id>，以及 c*.y.qq.com/base/fcgi-bin/u?__=<code> 这样的分享短链
+    match =
+        /^https?:\/\/(?:(?:i\d*\.)?y\.qq\.com\/.*?(?:album(?:Detail)?\/|[?&#]album(?:mid|_?id)=)[0-9A-Za-z]{6,}|(?:c\d*\.)?y\.qq\.com\/base\/fcgi-bin\/u[?])/i;
     warning = QQ_WARNING;
     options = [
         { id: "trackList", text: "曲目列表", default: true },
@@ -142,15 +163,19 @@ export class QQMusic implements ImportSource {
     private warnings: string[] = [];
 
     async load(url: string): Promise<string> {
-        const value = this.match.exec(url)![1];
-        this.albumValue = value;
         this.warnings = [];
-        this.albumInfo = fetchAlbum(value);
+        // 分享短链要先跟一次跳转才知道是哪张专辑，所以整个「定标识 → 抓数据」挂在同一个
+        // promise 上：`review` / `apply` 都等它，用户不会看到半成品状态
+        this.albumInfo = (async () => {
+            this.albumValue = await resolveAlbumValue(url);
+            const data = await fetchAlbum(this.albumValue);
+            if (data.songs.length < data.totalSongs) {
+                this.warnings.push(`曲目表可能不完整（取到 ${data.songs.length}/${data.totalSongs} 首）`);
+            }
+            return data;
+        })();
         const data = await this.albumInfo;
-        if (data.songs.length < data.totalSongs) {
-            this.warnings.push(`曲目表可能不完整（取到 ${data.songs.length}/${data.totalSongs} 首）`);
-        }
-        return data.album.name || value;
+        return data.album.name || this.albumValue;
     }
 
     /**
@@ -315,6 +340,30 @@ export class QQMusic implements ImportSource {
     }
 }
 
+/**
+ * 用户粘贴的链接 -> 可查询的专辑标识（数字 ID 或 MID）。
+ *
+ * 专辑页链接本地就能认出标识；移动端分享短链（`c*.y.qq.com/base/fcgi-bin/u?__=…`）必须
+ * 跟一次 302 才知道指向哪张专辑，而浏览器读不到 `Location`（`redirect: "manual"` 是 opaque
+ * 响应、自动跟随又要求最终页带 CORS 头），所以交给部署的 `/share` 还原。
+ */
+async function resolveAlbumValue(url: string): Promise<string> {
+    const direct = RE_ALBUM_URL.exec(url);
+    if (direct) return direct[1];
+
+    if (!RE_SHARE_URL.test(url)) throw new FatalImportError("没能从链接里认出专辑");
+
+    const target = await fetchWithRetry(() => getJSON(`/share?url=${encodeURIComponent(url)}`, SHARE_TIMEOUT_MS));
+    if (target?.type === "album") {
+        const value = target.album_mid || target.album_id;
+        if (value) return value;
+    }
+    if (target?.type === "song") {
+        throw new FatalImportError("这是单曲分享链接，暂不支持导入，请粘贴专辑链接");
+    }
+    throw new FatalImportError("这个分享链接没有指向专辑");
+}
+
 /** 专辑详情 + 曲目表（并发取，曲目表按 `index_album` 排好） */
 async function fetchAlbum(value: string): Promise<AlbumData> {
     const [detail, songs] = await Promise.all([fetchDetail(value), fetchSongs(value)]);
@@ -363,12 +412,12 @@ async function fetchSongs(value: string): Promise<{ list: QQSong[]; total: numbe
     return { list, total: Math.max(total, list.length) };
 }
 
-async function getJSON(path: string): Promise<any> {
+async function getJSON(path: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<any> {
     let res: Response;
     try {
         res = await fetch(`${QQMUSIC_API}${path}`, {
             mode: "cors",
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            signal: AbortSignal.timeout(timeoutMs),
         });
     } catch (e) {
         // 超时被 AbortSignal 打断时浏览器只给一句英文，换成人话再往上抛
@@ -384,6 +433,10 @@ async function getJSON(path: string): Promise<any> {
     }
 
     // 标准响应：`{ code: 0, msg, data }`，成功码是 0（不是网易云的 200）
+    if (res.status === 404 && path.startsWith("/share")) {
+        // 部署还没更新到带 /share 的版本时，别把它说成「专辑不存在」
+        throw new FatalImportError("分享链接需要新版 API 部署（/share），请先更新后端");
+    }
     if (res.status === 404 || res.status === 422 || json?.code === 404) {
         throw new FatalImportError("专辑不存在或链接有误");
     }

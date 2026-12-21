@@ -416,12 +416,13 @@ module.exports = grammar({
       seq(token(prec(1, '《')), field('creator', alias(/[^》\n]+/, $.creator_name)), '》'),  // quoting
       field('creator', $.creator_name),
       field('creator', $.circle_at_credit),
-      field('creator', $.circle_paren_credit),
     ),
-    creator_name: _ => prec.right(repeat1(
+    creator_name: $ => prec.right(repeat1(choice(
       // lexically, creator_name > song_title
-      token(prec(0, new RegExp(`[^${separators}《》\n]`)))
-    )),
+      token(prec(0, new RegExp(`[^${separators}《》\n]`))),
+      // 括号团体名整段吞进 creator_name，避免括号内的词（Music/Design/…）被当成职位
+      $.circle_paren_credit,
+    ))),
     // 团体标注整段作为一个 creator；否则内部空格后的角色词会在姓名合并前被切走。
     // 规则名不能以下划线开头：隐藏规则会被内联，token 不进入语法树，文本会被吞掉。
     circle_at_credit: _ => token(/@[^、,，；;\n]+/),

@@ -2,7 +2,17 @@
   {
     "type": "creator_name",
     "named": true,
-    "fields": {}
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "circle_paren_credit",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "credit_block",
@@ -29,10 +39,6 @@
         "types": [
           {
             "type": "circle_at_credit",
-            "named": true
-          },
-          {
-            "type": "circle_paren_credit",
             "named": true
           },
           {

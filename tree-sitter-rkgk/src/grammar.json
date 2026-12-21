@@ -622,14 +622,6 @@
             "type": "SYMBOL",
             "name": "circle_at_credit"
           }
-        },
-        {
-          "type": "FIELD",
-          "name": "creator",
-          "content": {
-            "type": "SYMBOL",
-            "name": "circle_paren_credit"
-          }
         }
       ]
     },
@@ -639,15 +631,24 @@
       "content": {
         "type": "REPEAT1",
         "content": {
-          "type": "TOKEN",
-          "content": {
-            "type": "PREC",
-            "value": 0,
-            "content": {
-              "type": "PATTERN",
-              "value": "[^ 　\t&＆:：/／・、；,《》\\n]"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "TOKEN",
+              "content": {
+                "type": "PREC",
+                "value": 0,
+                "content": {
+                  "type": "PATTERN",
+                  "value": "[^ 　\t&＆:：/／・、；,《》\\n]"
+                }
+              }
+            },
+            {
+              "type": "SYMBOL",
+              "name": "circle_paren_credit"
             }
-          }
+          ]
         }
       }
     },

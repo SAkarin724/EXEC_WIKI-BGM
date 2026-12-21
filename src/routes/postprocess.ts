@@ -18,7 +18,12 @@ import {
 	startsWithJoinerFragment
 } from './artistJoiner';
 import { STARRING_WORD, starringCvNames } from './starringCredit';
-import { circleHeadNames, isAtCircleFragment, splitCircleCredit } from './circleCredit';
+import {
+	circleHeadNames,
+	isAtCircleFragment,
+	normalizeAtCircleCredit,
+	splitCircleCredit
+} from './circleCredit';
 import { type CreditRef, type TrackCreatorOrder, sortByCreditOrder } from './creditOrder';
 
 export enum Role {
@@ -1077,7 +1082,12 @@ function parseSongCredit(
 				// 空/空白名字（例如行尾遗留分隔符补出的占位 creator）不进 credits：
 				// 保留括号社团名的设置下同样要挡住，否则会拿空名去查关联库。
 				if (!name.trim()) break;
-				if (pendingQuoted) markQuotedCreatorName(name);
+				if (pendingQuoted) {
+					markQuotedCreatorName(name);
+				} else {
+					// `@` 后空格的写法变体归一成同一个名字，避免同一个人在 credits 里出现两次
+					name = normalizeAtCircleCredit(name);
+				}
                 lastPersonData = Array.from(roleIDs).map(rid => {
                     const rs = credits[rid] = credits[rid] || {};
                     if (!(name in rs)) {

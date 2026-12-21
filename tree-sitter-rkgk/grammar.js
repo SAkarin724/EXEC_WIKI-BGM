@@ -415,11 +415,17 @@ module.exports = grammar({
       // lexically, 《creator_name》 > 《song_title》
       seq(token(prec(1, '《')), field('creator', alias(/[^》\n]+/, $.creator_name)), '》'),  // quoting
       field('creator', $.creator_name),
+      field('creator', $.circle_at_credit),
+      field('creator', $.circle_paren_credit),
     ),
     creator_name: _ => prec.right(repeat1(
       // lexically, creator_name > song_title
       token(prec(0, new RegExp(`[^${separators}《》\n]`)))
     )),
+    // 团体标注整段作为一个 creator；否则内部空格后的角色词会在姓名合并前被切走。
+    // 规则名不能以下划线开头：隐藏规则会被内联，token 不进入语法树，文本会被吞掉。
+    circle_at_credit: _ => token(/@[^、,，；;\n]+/),
+    circle_paren_credit: _ => token(/[（(][^()\n（）]+[）)]/),
 
     role: $ => choice(
       $._role_instrument,
@@ -430,7 +436,7 @@ module.exports = grammar({
     _role_custom: _ => token(prec(1, new RegExp(`custom-([^${separators}]| )+`))),
     _role: _ => choice(...roles.map(r => field('role', r))),
 
-    parts: _ => /\((Tr|tr|M|m)?\.? ?[0-9,-. ]+\)/,
+    parts: _ => token(prec(1, /\((Tr|tr|M|m)?\.? ?[0-9,-. ]+\)/)),
 
     _sep: _ => token(new RegExp(`[${separators}]+`)),
   }

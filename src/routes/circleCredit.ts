@@ -124,6 +124,21 @@ export function splitCircleCredit(name: string): CircleSplit | null {
 }
 
 /**
+ * 规范化 `@` 团体标注：去掉 `@` 后的空白。
+ * `Chris Gehringer @ Sterling Music` 与 `Chris Gehringer @Sterling Music`
+ * 都归一为 `Chris Gehringer @Sterling Music`（保留 `@` 前原有是否带空格）。
+ * 括号团体标注、书名号或普通名字原样返回。
+ */
+export function normalizeAtCircleCredit(name: string): string {
+	const text = String(name ?? '');
+	const split = splitCircleCredit(text);
+	if (!split || split.kind !== 'at') return text;
+
+	const suffix = split.suffix.replace(/^(\s*)@\s*/, '$1@');
+	return split.name + suffix;
+}
+
+/**
  * 不看《》登记的原始形状判断。
  * `hasArtistJoinerSyntax` 用它回答「含团体标注的名字写出去要不要加书名号」。
  */

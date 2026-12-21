@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         音乐条目显示各曲目参与制作人员信息 ++ 维基端
 // @namespace    org.sakarin.bgm.music.staff.patch
-// @version      0.8.2
+// @version      0.8.3
 // @description  为 Bangumi 音乐条目提供 staff 修复编辑、预览与提交功能
 // @author       GPT / SilenceAkarin
 // @match        https://bgm.tv/*
@@ -7328,9 +7328,11 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
     let maintainPastedPayload = null;
     let maintainAutoFillSignature = "";
 
-    function setMaintainHint(text) {
+    function setMaintainHint(text, isError = false) {
         const status = document.querySelector("." + MAINTAIN_STATUS_CLASS);
-        if (status) status.textContent = text;
+        if (!status) return;
+        status.textContent = text || "";
+        status.classList.toggle("is-error", Boolean(isError));
     }
 
     function refreshMaintainHint() {
@@ -7381,6 +7383,8 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         maintainAutoFillSignature = signature;
 
         try {
+            if (!maintainBusy) setMaintainHint("正在把 Infobox / 简介 / 标签回填到表单…");
+
             // 复用创建页的回填：先切到维基模式填写，填完切回新手模式便于核对；
             // 与创建页的自动回填用的是同一套「用户已改过的字段不覆盖」逻辑
             const { filled, kept } = await fillCreateFormFromPayload(
@@ -7396,6 +7400,15 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             }
         } catch (err) {
             console.warn("[staff-patch] maintain form auto-fill failed:", err);
+        } finally {
+            // 维护流程进行中或已结束时，不要覆盖它自己的进度/结果提示
+            const status = document.querySelector("." + MAINTAIN_STATUS_CLASS);
+            const current = status ? status.textContent : "";
+            const ownedByAutoFill =
+                current === "正在把 Infobox / 简介 / 标签回填到表单…" ||
+                current === MAINTAIN_READY_HINT ||
+                current === MAINTAIN_WAITING_HINT;
+            if (!maintainBusy && ownedByAutoFill) refreshMaintainHint();
         }
     }
 
@@ -7517,16 +7530,22 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         const labelBefore = link.textContent;
         link.textContent = "维护中…";
         link.disabled = true;
-        setMaintainHint("维护中…");
 
         const log = [];
         let failures = 0;
         let payload = null;
 
+        // 进行中的步骤也实时显示在按钮旁的状态提示里（已完成的步骤 + 当前正在做的）
+        const showProgress = (text) => {
+            setMaintainHint(log.length ? `${log.join("；")}；${text}` : text);
+        };
+
         const noteFailure = (message) => {
             failures++;
             log.push(message);
         };
+
+        showProgress("正在读取工具数据…");
 
         // 覆盖写 patch：不管 repo 里是否已有相同内容，都提交一次
         const flushPatch = async () => {
@@ -7534,6 +7553,8 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
                 log.push("曲目制作人员 patch 未提交（本次数据没有 patch）");
                 return;
             }
+
+            showProgress("正在提交曲目制作人员 patch（覆盖写）…");
 
             const me = await authMe().catch(() => ({ ok: false }));
             if (!me || !me.ok) {
@@ -7551,7 +7572,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
 
             const remain = getAutoPatchTaskForSubject(subjectId);
             if (remain && remain.needsPatchOverwrite) {
-                noteFailure("曲目制作人员 patch 未提交（详见页面顶部提示）");
+                noteFailure("曲目制作人员 patch 未提交（任务已保留，稍后进入条目页会自动重试）");
             } else {
                 log.push("曲目制作人员 patch 已覆盖提交");
             }
@@ -7570,18 +7591,18 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             if (!payload) payload = findPayloadInReceivers();
 
             if (!payload) {
-                showTopNotice(
+                setMaintainHint(
                     "没有可用的工具数据：请先在工具里点「打包带走！」，或在页面任意位置 Ctrl+V 后再点「维护条目并覆盖」。",
-                    { type: "error" }
+                    true
                 );
                 return;
             }
 
             // 2) 串号守卫：工具里导入的是别的条目时，不能把数据覆盖到当前条目
             if (payload.sid > 0 && String(payload.sid) !== String(subjectId)) {
-                showTopNotice(
-                    `这份数据属于 /subject/${escapeHtml(String(payload.sid))}，与当前条目 /subject/${escapeHtml(String(subjectId))} 不一致，已中止，未写入任何内容。`,
-                    { type: "error" }
+                setMaintainHint(
+                    `这份数据属于 /subject/${payload.sid}，与当前条目 /subject/${subjectId} 不一致，已中止，未写入任何内容。`,
+                    true
                 );
                 return;
             }
@@ -7597,6 +7618,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             }
 
             // 4) 基本信息（Infobox / 简介 / 标签），不改标题
+            showProgress("正在覆盖 Infobox / 简介 / 标签…");
             try {
                 const done = await applyBasicInfoForSubject(subjectId, payload);
                 if (done) {
@@ -7619,6 +7641,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             // 5) 补齐条目上还没有的曲目碟（已存在的碟不重复添加）
             //    编辑页本身没有曲目列表：getExistingDiscNumbers 会只读抓一次条目主页；
             //    抓不到就跳过加碟，绝不能把“无从判断”当成“没有碟”而重复添加。
+            showProgress("正在确认条目已有的曲目碟…");
             const existingDiscs = await getExistingDiscNumbers(subjectId);
             const discs = parseTrackTableToDiscs(payload.trackTable);
 
@@ -7633,6 +7656,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
                     for (let i = 0; i < missingDiscs.length; i++) {
                         const item = missingDiscs[i];
                         const discNo = normalizeDiscNumber(item.disc);
+                        showProgress(`正在添加 Disc${discNo} 曲目（${item.titles.length} 首）…`);
                         try {
                             await addSonglistForDisc(subjectId, discNo, item.titles);
                             log.push(`Disc${discNo} 曲目已添加（${item.titles.length} 首）`);
@@ -7648,6 +7672,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
 
             // 6) 按曲目表覆盖已有曲目的标题 / 注释 / 时长（只提交有变化的行）
             if (String(payload.trackTable || "").trim()) {
+                showProgress("正在按曲目表覆盖曲目信息…");
                 await sleep(500);
                 const commentResult = await fillEpCommentsForSubject(
                     subjectId,
@@ -7663,6 +7688,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             // 7) 关联人物：整表替换（等价于手动「清空 → 批量添加 → 保存关联数据」）
             const relations = parseRelaTableToRelations(payload.relaTable);
             if (relations.length) {
+                showProgress("正在整表替换关联人物…");
                 try {
                     await addSubjectPersonRelations(subjectId, relations, {
                         replace: true,
@@ -7676,25 +7702,23 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
                 log.push("关联人物数据为空，保持不变");
             }
 
-            // 8) 先提交 patch（可能自带顶部提示），再把最终汇总放到最上层
+            // 8) 先提交 patch，再把最终汇总写到按钮旁的状态提示里
             await flushPatch();
 
-            showTopNotice(escapeHtml(log.join("；")), {
-                type: failures ? "error" : "success"
-            });
+            setMaintainHint(log.join("；"), failures > 0);
 
-            // 有失败时不跳转，便于看日志；全部成功才跳到条目页让曲目列表与关联展示更新
-            if (!failures) {
-                setTimeout(() => location.assign(`/subject/${subjectId}`), 1500);
-            }
+            // 更新流程完成后回到条目主页面；有失败时多留一点时间看状态提示
+            setTimeout(() => location.assign(`/subject/${subjectId}`), failures ? 2500 : 800);
         } catch (err) {
             console.warn("[staff-patch] maintain failed:", err);
-            showTopNotice(`维护出错：${escapeHtml(err?.message || String(err))}`, { type: "error" });
+            setMaintainHint(
+                `维护出错：${err?.message || String(err)}。（可重新复制工具数据后再点「维护条目并覆盖」）`,
+                true
+            );
         } finally {
             maintainBusy = false;
             link.textContent = labelBefore || MAINTAIN_LABEL;
             link.disabled = false;
-            refreshMaintainHint();
         }
     }
 
@@ -7755,7 +7779,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         button.addEventListener("click", () => {
             runMaintainAndOverwrite(button).catch((err) => {
                 console.warn("[staff-patch] maintain failed:", err);
-                showTopNotice(`维护出错：${escapeHtml(err?.message || String(err))}`, { type: "error" });
+                setMaintainHint(`维护出错：${err?.message || String(err)}`, true);
             });
         });
 
@@ -9856,6 +9880,9 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
     }
 
     function showTopNotice(message, options = {}) {
+        // 编辑页（维护条目的页面）不需要顶部提示框：进度与结果统一显示在按钮旁的状态提示里
+        if (isEditDetailPage()) return;
+
         const {
             type = "info",
             html = false,

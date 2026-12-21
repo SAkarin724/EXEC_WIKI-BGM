@@ -95,6 +95,10 @@ export class TreeSitterParser extends lezer.Parser {
                 leaves.push(...childLeaves);
             } while (cursor.gotoNextSibling());
             cursor.gotoParent();
+            // 括号标注会让 creator_name 拆出子 token；高亮必须覆盖整个已解析的创作者名，不能只交出子叶子。
+            if (self.type === 'creator') {
+                return { root: self, leaves: [self] };
+            }
         } else {
             leaves.push(self);
         }

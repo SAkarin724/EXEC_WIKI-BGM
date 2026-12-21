@@ -614,6 +614,22 @@
             "type": "SYMBOL",
             "name": "creator_name"
           }
+        },
+        {
+          "type": "FIELD",
+          "name": "creator",
+          "content": {
+            "type": "SYMBOL",
+            "name": "circle_at_credit"
+          }
+        },
+        {
+          "type": "FIELD",
+          "name": "creator",
+          "content": {
+            "type": "SYMBOL",
+            "name": "circle_paren_credit"
+          }
         }
       ]
     },
@@ -633,6 +649,20 @@
             }
           }
         }
+      }
+    },
+    "circle_at_credit": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "@[^、,，；;\\n]+"
+      }
+    },
+    "circle_paren_credit": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "[（(][^()\\n（）]+[）)]"
       }
     },
     "role": {
@@ -3080,8 +3110,15 @@
       ]
     },
     "parts": {
-      "type": "PATTERN",
-      "value": "\\((Tr|tr|M|m)?\\.? ?[0-9,-. ]+\\)"
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": {
+          "type": "PATTERN",
+          "value": "\\((Tr|tr|M|m)?\\.? ?[0-9,-. ]+\\)"
+        }
+      }
     },
     "_sep": {
       "type": "TOKEN",

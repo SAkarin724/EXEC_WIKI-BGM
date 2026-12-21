@@ -484,7 +484,7 @@ export class Release {
             // 团体标注（`早餐 @A8RECORDS`）：只把 `@` 左边的人名放进池子，
             // 团体名既不关联、也不作为条目出现在关联概览里。
             ...circleHeadNames(this.credits),
-        ]));
+        ])).filter((name) => name.trim() !== '');
 		const qr = await queryNameOrAliasBulk(allCreators);
 		this.relaMap = new Map(allCreators.map((creator, i) => [creator, qr[i]]));
 	}
@@ -1073,8 +1073,10 @@ function parseSongCredit(
 				let name = cf.value;
 				if (trimCircle) {
                     name = name.replace(/[(（].+[）)]$/, "").trim();
-					if (!name) break; // don't include "trimmed circle"
 				}
+				// 空/空白名字（例如行尾遗留分隔符补出的占位 creator）不进 credits：
+				// 保留括号社团名的设置下同样要挡住，否则会拿空名去查关联库。
+				if (!name.trim()) break;
 				if (pendingQuoted) markQuotedCreatorName(name);
                 lastPersonData = Array.from(roleIDs).map(rid => {
                     const rs = credits[rid] = credits[rid] || {};

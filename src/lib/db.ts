@@ -17,6 +17,11 @@ db.version(1).stores({
 export async function queryNameOrAliasBulk(names: string[]): Promise<Staff[][]> {
     let r: Staff[][] = [];
     for (const name of names) {
+        // 空名/空白不可能对应人物；库里脏 alias（例如空字符串）也不该被它匹配到
+        if (!name || !name.trim()) {
+            r.push([]);
+            continue;
+        }
         const matches = await db.staff.where('name').equals(name).or('aliases').equals(name).toArray();
         /*
         if (matches.length > 1) {

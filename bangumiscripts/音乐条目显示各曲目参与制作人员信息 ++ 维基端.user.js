@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         音乐条目显示各曲目参与制作人员信息 ++ 维基端
 // @namespace    org.sakarin.bgm.music.staff.patch
-// @version      0.8.3
+// @version      0.8.4
 // @description  为 Bangumi 音乐条目提供 staff 修复编辑、预览与提交功能
 // @author       GPT / SilenceAkarin
 // @match        https://bgm.tv/*
@@ -7320,11 +7320,14 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
      * ------------------------------------------------------------------ */
     const MAINTAIN_BUTTON_ID = "bgm-staff-maintain-btn";
     const MAINTAIN_LABEL = "维护条目并覆盖";
+    const UPDATE_PATCH_BUTTON_ID = "bgm-staff-update-patch-btn";
+    const UPDATE_PATCH_LABEL = "更新Patch";
     const MAINTAIN_STATUS_CLASS = "bgm-staff-maintain-status";
     // 提示文案与创建页保持同一套说法
     const MAINTAIN_WAITING_HINT = "等待粘贴工具导出的 JSON…";
     const MAINTAIN_READY_HINT = "数据已就绪，点「维护条目并覆盖」开始。";
     let maintainBusy = false;
+    let updatePatchBusy = false;
     let maintainPastedPayload = null;
     let maintainAutoFillSignature = "";
 
@@ -7521,7 +7524,7 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
     }
 
     async function runMaintainAndOverwrite(link) {
-        if (maintainBusy) return;
+        if (maintainBusy || updatePatchBusy) return;
 
         const subjectId = getSubjectId();
         if (!subjectId) return;
@@ -7530,6 +7533,8 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         const labelBefore = link.textContent;
         link.textContent = "维护中…";
         link.disabled = true;
+        const patchButton = document.getElementById(UPDATE_PATCH_BUTTON_ID);
+        if (patchButton) patchButton.disabled = true;
 
         const log = [];
         let failures = 0;
@@ -7719,6 +7724,141 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             maintainBusy = false;
             link.textContent = labelBefore || MAINTAIN_LABEL;
             link.disabled = false;
+            if (patchButton) patchButton.disabled = false;
+        }
+    }
+
+    function formatUpdatePatchResultText(result) {
+        if (!result) return "Patch 已更新。";
+        if (result.supersededExistingPr) return "Patch 已覆盖写入 main（已接管并替换旧 PR）。";
+        if (result.reviewedFromSubmit) {
+            return result.prNumber ? `Patch 已更新并通过当前 PR #${result.prNumber}。` : "Patch 已更新并通过当前 PR。";
+        }
+        if (result.updatedExistingPr) {
+            return result.prNumber ? `Patch 已更新当前 PR #${result.prNumber}。` : "Patch 已更新当前 PR。";
+        }
+        if (result.mode === "pr") {
+            return result.prNumber ? `Patch 已提交为待审核 PR #${result.prNumber}。` : "Patch 已提交为待审核 PR。";
+        }
+        return "Patch 已覆盖写入 repo。";
+    }
+
+    // 「更新Patch」：只把当前剪贴板工具 JSON 里的 patch 覆盖写到 repo，
+    // 不改基本信息 / 曲目 / 关联人物，不上传封面，也不跳转页面。
+    async function runUpdatePatchFromClipboard(button) {
+        if (updatePatchBusy || maintainBusy) return;
+
+        const subjectId = getSubjectId();
+        if (!subjectId) return;
+
+        updatePatchBusy = true;
+        const labelBefore = button.textContent;
+        button.textContent = "更新中…";
+        button.disabled = true;
+
+        // 维护按钮暂时也禁用，避免两套提交流程同时进行
+        const maintainButton = document.getElementById(MAINTAIN_BUTTON_ID);
+        if (maintainButton) maintainButton.disabled = true;
+
+        try {
+            setMaintainHint("正在读取当前剪贴板里的工具数据…");
+
+            if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+                setMaintainHint("当前环境无法读取剪贴板（浏览器不支持 Clipboard API）。", true);
+                return;
+            }
+
+            let text = "";
+            try {
+                text = await navigator.clipboard.readText();
+            } catch (err) {
+                setMaintainHint(`读取剪贴板失败：${err?.message || String(err)}`, true);
+                return;
+            }
+
+            const payload = text && text.trim() ? parsePatchPayloadFromReceiverValue(text) : null;
+            if (!payload) {
+                setMaintainHint("当前剪贴板里没有工具导出的 JSON：请先在工具里点「打包带走！」再试。", true);
+                return;
+            }
+
+            if (payload.noPatch || !payload.editor) {
+                setMaintainHint("当前剪贴板里的数据没有 Patch，未提交任何内容。", true);
+                return;
+            }
+
+            if (payload.sid > 0 && String(payload.sid) !== String(subjectId)) {
+                setMaintainHint(
+                    `这份数据属于 /subject/${payload.sid}，与当前条目 /subject/${subjectId} 不一致，已中止，未提交任何内容。`,
+                    true
+                );
+                return;
+            }
+
+            // 只暂存本条的 patch 内容（供下面的提交构造使用），不写曲目表等其他数据
+            saveAutoPatchRawEditor(payload.editor, subjectId);
+            saveAutoPatchContent(payload.patchContent, subjectId);
+
+            setMaintainHint("正在提交 Patch（覆盖写）到 repo…");
+
+            const built = await buildImmediateContentFromCachedEditor(subjectId);
+            if (!built || !built.ok) {
+                setMaintainHint(`没有可提交的 Patch 内容（${built?.reason || "no-patch-content"}），未提交。`, true);
+                return;
+            }
+
+            const submitRes = await submitPatchContentInBackground(subjectId, built.content, {
+                submitSource: "create_bootstrap",
+                skipSameContent: false
+            });
+
+            if (!submitRes || !submitRes.ok || !submitRes.data) {
+                const status = submitRes?.status;
+                const detail = submitRes?.data?.error || submitRes?.detail || submitRes?.reason || "提交失败";
+                recordAutoSubmitFailure(
+                    subjectId,
+                    submitRes?.reason || "submit-failed",
+                    submitRes?.detail || submitRes?.data || null
+                );
+
+                if (submitRes?.reason === "missing-session") {
+                    setMaintainHint("组件未授权：请先完成组件授权后再点「更新Patch」。", true);
+                } else if (status === 401) {
+                    clearSession();
+                    setMaintainHint("组件授权已过期，Patch 未写入。请重新授权后再点「更新Patch」。", true);
+                } else {
+                    setMaintainHint(`更新 Patch 失败：${detail}`, true);
+                }
+                return;
+            }
+
+            STAFF_PATCH_RUNTIME.subjectId = subjectId;
+            STAFF_PATCH_RUNTIME.data = built.content;
+            STAFF_PATCH_RUNTIME.patchMap = built.fullPatchMap || STAFF_PATCH_RUNTIME.patchMap;
+
+            recordAutoSubmitResult(subjectId, submitRes.data);
+
+            // 之前若有遗留的“覆盖写”任务，这次已成功提交，顺手标记为完成
+            const pendingTask = getAutoPatchTaskForSubject(subjectId);
+            if (pendingTask && pendingTask.needsPatchOverwrite) {
+                const nextTask = { ...pendingTask, needsPatchOverwrite: false, lastSuccessAt: Date.now() };
+                if (hasAnyAutoPatchTask(nextTask)) {
+                    saveAutoPatchTask(nextTask);
+                } else {
+                    clearAutoPatchTask(subjectId);
+                }
+            }
+
+            console.log("[staff-patch] update-patch result:", submitRes.data);
+            setMaintainHint(formatUpdatePatchResultText(submitRes.data), false);
+        } catch (err) {
+            console.warn("[staff-patch] update-patch failed:", err);
+            setMaintainHint(`更新 Patch 出错：${err?.message || String(err)}`, true);
+        } finally {
+            updatePatchBusy = false;
+            button.textContent = labelBefore || UPDATE_PATCH_LABEL;
+            button.disabled = false;
+            if (maintainButton) maintainButton.disabled = false;
         }
     }
 
@@ -7785,17 +7925,36 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
 
         submitInput.insertAdjacentElement("afterend", button);
 
+        // 只更新 Patch 的按钮：排在「维护条目并覆盖」后面
+        const patchButton = document.createElement("button");
+        patchButton.type = "button";
+        patchButton.id = UPDATE_PATCH_BUTTON_ID;
+        patchButton.className = "inputBtn";
+        patchButton.textContent = UPDATE_PATCH_LABEL;
+        patchButton.title = "只读取当前剪贴板里的工具 JSON，把其中的 patch 覆盖写到 repo；不改基本信息、曲目、关联人物，也不上传封面";
+        patchButton.style.marginLeft = "6px";
+        patchButton.addEventListener("click", () => {
+            runUpdatePatchFromClipboard(patchButton).catch((err) => {
+                console.warn("[staff-patch] update-patch failed:", err);
+                setMaintainHint(`更新 Patch 出错：${err?.message || String(err)}`, true);
+            });
+        });
+
+        button.insertAdjacentElement("afterend", patchButton);
+
         // 按钮旁的状态提示（沿用创建页提示样式），让自动读取/回填的结果可见
         const status = document.createElement("span");
         status.className = "bgm-staff-create-status " + MAINTAIN_STATUS_CLASS;
         status.textContent = maintainPastedPayload ? MAINTAIN_READY_HINT : MAINTAIN_WAITING_HINT;
-        button.insertAdjacentElement("afterend", status);
+        patchButton.insertAdjacentElement("afterend", status);
 
         // 字体/主题样式可能晚一步生效，插进 DOM 后再校一次高度（与创建页按钮同法）
         try {
-            syncCreateButtonHeight(button, submitInput);
-            requestAnimationFrame(() => syncCreateButtonHeight(button, submitInput));
-            setTimeout(() => syncCreateButtonHeight(button, submitInput), 600);
+            for (const btn of [button, patchButton]) {
+                syncCreateButtonHeight(btn, submitInput);
+                requestAnimationFrame(() => syncCreateButtonHeight(btn, submitInput));
+                setTimeout(() => syncCreateButtonHeight(btn, submitInput), 600);
+            }
         } catch (err) {
             console.warn("[staff-patch] sync maintain button height failed:", err);
         }

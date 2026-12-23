@@ -91,9 +91,7 @@
 	let view: EditorView;
 
 	let update_from_prop = false;
-	let update_from_state = false;
 	let first_config = true;
-	let first_update = true;
 
 	let state_extensions = $derived([
 		...get_base_extensions(useTab, tabSize, lineWrapping, placeholder, editable, readonly, lang),
@@ -179,14 +177,8 @@
 
 	function update(value: string | undefined): void {
 		if (!view) return;
-		if (first_update) {
-			first_update = false;
-			//return; // XXX: this is currently blocking the first update after page reload
-		}
-		if (update_from_state) {
-			update_from_state = false;
-			return;
-		}
+		// 本机输入的回显里文档已经等于新值；外部写入只要不同就绝不能跳过。
+		if (view.state.doc.toString() === (value ?? '')) return;
 
 		update_from_prop = true;
 		view.setState(create_editor_state(value));
@@ -196,8 +188,6 @@
 	function handle_change(): void {
 		const new_value = view.state.doc.toString();
 		if (new_value === value) return;
-
-		update_from_state = true;
 
 		value = new_value;
 		onchange?.(value);

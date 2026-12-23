@@ -25,10 +25,10 @@
 	let currentSourceOptions: Record<string, any> = $state({});
 	let currentResolvedTitle: Promise<string> | null = $state(null);
 	/** 有源需要人工确认（目前是网易云 / QQ 音乐的歌词头与专辑简介）时，挂起 apply 打开确认窗口 */
-	let reviewRequest = $state<{
-		data: CreditReviewData;
-		resolve: (decisions: CreditReviewDecision[] | null) => void;
-	} | null>(null);
+	let reviewRequest = $state<{ data: CreditReviewData } | null>(null);
+	let reviewBusy = $state(false);
+	let reviewError = $state<string | null>(null);
+	let pendingReview: { source: ImportSource; opts: Record<string, any> } | null = null;
 
 	const sourceList: ImportSource[] = [
 		new Bangumi(),
@@ -59,7 +59,7 @@
 
 	async function performImport() {
 		const source = currentSource!;
-		let opts: Record<string, any> = currentSourceOptions;
+		const opts: Record<string, any> = { ...currentSourceOptions };
 
 		if (source.review) {
 			let reviewData: CreditReviewData | null = null;
@@ -70,16 +70,37 @@
 				console.error(e);
 			}
 			if (reviewData) {
-				const decisions = await new Promise<CreditReviewDecision[] | null>((resolve) => {
-					reviewRequest = { data: reviewData!, resolve };
-				});
-				reviewRequest = null;
-				if (!decisions) return;
-				opts = { ...opts, creditReview: decisions };
+				pendingReview = { source, opts };
+				reviewError = null;
+				reviewRequest = { data: reviewData };
+				return;
 			}
 		}
 
 		await source.apply(opts, editor);
+	}
+
+	async function confirmReview(decisions: CreditReviewDecision[]) {
+		const pending = pendingReview;
+		if (!pending || reviewBusy) return;
+		reviewBusy = true;
+		reviewError = null;
+		try {
+			await pending.source.apply({ ...pending.opts, creditReview: decisions }, editor);
+			pendingReview = null;
+			reviewRequest = null;
+		} catch (e) {
+			reviewError = e instanceof Error ? e.message : String(e);
+		} finally {
+			reviewBusy = false;
+		}
+	}
+
+	function cancelReview() {
+		if (reviewBusy) return;
+		pendingReview = null;
+		reviewRequest = null;
+		reviewError = null;
 	}
 </script>
 
@@ -144,11 +165,12 @@
 </Dialog>
 
 {#if reviewRequest}
-	{@const request = reviewRequest}
 	<CreditReviewDialog
-		data={request.data}
-		oncancel={() => request.resolve(null)}
-		onconfirm={(decisions) => request.resolve(decisions)}
+		data={reviewRequest.data}
+		busy={reviewBusy}
+		error={reviewError}
+		oncancel={cancelReview}
+		onconfirm={confirmReview}
 	/>
 {/if}
 

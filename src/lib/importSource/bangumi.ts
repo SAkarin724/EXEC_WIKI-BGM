@@ -4,6 +4,20 @@ import { getSubjectInfo, getSubjectEpInfo, getSubjectRelaPerson, type SubjectInf
 import { assembleRelease } from "$lib/bangumiUtils";
 import { fetchStaffPatch, applyStaffPatchToRelease } from "./staffPatch";
 
+export type PreparedBangumiImport =
+    | { supported: false; message: string }
+    | {
+        supported: true;
+        sid: number;
+        subjectInfo: SubjectInfo;
+        trackInfo: ReturnType<typeof assembleRelease> | null;
+        relaIds: number[];
+    };
+
+function optionEnabled(value: unknown, defaultValue = true): boolean {
+    return value === undefined ? defaultValue : !!value;
+}
+
 export class Bangumi implements ImportSource {
     name = "Bangumi";
     match = /^https:\/\/(?:bangumi\.tv|bgm\.tv)\/subject\/(\d+)$/;
@@ -15,9 +29,12 @@ export class Bangumi implements ImportSource {
         { id: "length", text: "播放时长", default: true },
         { id: "importRela", text: "导入关联的人物", default: true },
         { id: "titleIntro", text: "标题与简介", default: true },
-        { id: "infobox", text: "Infobox 与公共标签", default: true },
+        { id: "metaTags", text: "维基标签", default: true },
+        { id: "infobox", text: "Infobox", default: true },
+        { id: "infoboxPreserve", text: "Infobox 原样保留（不合并旧字段）", default: true },
+        { id: "infoBoxCreditsLocked", text: "Infobox credits 自动同步上锁", default: true },
         { id: "infoboxKeepRelaField", text: "保留「艺术家」字段的内容", default: false },
-        { id: "infoboxOverride", text: "完全覆写现有的 Infobox", default: false },
+        { id: "infoboxOverride", text: "完全覆写现有的 Infobox（取消原样保留后生效）", default: false },
     ];
 
     private sid: number = 0;
@@ -30,22 +47,34 @@ export class Bangumi implements ImportSource {
         return si.typeID === 3 ? si.name : "……不对，这不是音乐条目。";
     }
 
-    async apply(opts: { [key: string]: any }, editor: AutoEditor): Promise<void> {
-        if ((await this.subjectInfo!).typeID !== 3) {
-            editor.pushWarning(Math.random() < 0.9 ? "这不是音乐条目啦！" : "什么都导入只会害了你");
-            return;
+    /**
+     * 先完成全部读取，并把关联人物写入关联库；此时不改编辑区。
+     * 新路由可在此之后安全地丢弃旧草稿，再由 commit 一次性写入新条目。
+     */
+    async prepare(opts: { [key: string]: any }, editor: AutoEditor): Promise<PreparedBangumiImport> {
+        this.subjectInfo ??= getSubjectInfo(this.sid);
+        const subjectInfo = await this.subjectInfo;
+        if (subjectInfo.typeID !== 3) {
+            return { supported: false, message: "这不是音乐条目啦！" };
         }
 
-        const wantsTrackInfo = !!(opts.trackList || opts.credits);
-        if (wantsTrackInfo || opts.titleIntro || opts.infobox) {
-            editor.setSID(this.sid);
-        }
+        const wantsTrackInfo = optionEnabled(opts.trackList) || optionEnabled(opts.credits);
+        const wantsRela = optionEnabled(opts.importRela);
+        const relaPromise = wantsTrackInfo || wantsRela
+            ? getSubjectRelaPerson(this.sid)
+            : Promise.resolve(null);
+        const epPromise = wantsTrackInfo
+            ? getSubjectEpInfo(this.sid)
+            : Promise.resolve(null);
+        const patchPromise = wantsTrackInfo && optionEnabled(opts.patch)
+            ? fetchStaffPatch(this.sid)
+            : Promise.resolve(null);
+        const [eps, relaRaw, patch] = await Promise.all([epPromise, relaPromise, patchPromise]);
 
-        let rela: SubjectRelaPerson[] | null = null;
+        let trackInfo: ReturnType<typeof assembleRelease> | null = null;
         if (wantsTrackInfo) {
-            const subjectEpInfo = getSubjectEpInfo(this.sid);
-            rela = await getSubjectRelaPerson(this.sid);
-            const [aliasTable, unassociated, instTable] = resolveAlias((await this.subjectInfo!).infobox, rela, editor.associableFields);
+            let rela = relaRaw ?? [];
+            const [aliasTable, unassociated, instTable] = resolveAlias(subjectInfo.infobox, rela, editor.associableFields);
             function formatRole(role: string, name: string): string {
                 let kw = ROLE2KEYWORD[role] || role;
                 if (kw === '乐器' && instTable[name]) {
@@ -59,7 +88,7 @@ export class Bangumi implements ImportSource {
                 return { name, relation: kw, ...rest };
             });
 
-            const release = assembleRelease(await subjectEpInfo, rela);
+            const release = assembleRelease(eps ?? [], rela);
 
             const relaMap0 = release.credits;
             Object.entries(unassociated).forEach(([role, names]) => {
@@ -72,46 +101,70 @@ export class Bangumi implements ImportSource {
             // 优先采用 Patch 补丁（staff 修复仓库）提供的信息，而不是默认导入的信息。
             // 直接从每首曲目的结构化 trackCredits / epinfo 重建，不使用 rawPatches.editor。
             // 用 import 写法写出：每首曲目按 credits 原顺序单独成行，不被全专辑聚合重排。
-            let trackInfo = release;
-            if (opts.patch) {
-                const patch = await fetchStaffPatch(this.sid);
-                if (patch) trackInfo = applyStaffPatchToRelease(patch, release);
-            }
-            editor.setTrackInfo(trackInfo, 'import', {
-                tracks: !!opts.trackList,
-                credits: !!opts.credits,
-            });
+            trackInfo = patch ? applyStaffPatchToRelease(patch, release) : release;
+        }
 
-            if (opts.length) {
-                const discSeconds = discSecondsOf(trackInfo.discs);
+        const relaIds = Array.from(new Set((relaRaw ?? []).map((x) => x.id)));
+        if (wantsRela && relaIds.length > 0) {
+            // 关联库必须先就位，后面的曲目制作人员才能按名字解析到人物。
+            await editor.importRela(relaIds);
+        }
+
+        return {
+            supported: true,
+            sid: this.sid,
+            subjectInfo,
+            trackInfo,
+            relaIds,
+        };
+    }
+
+    commit(prepared: PreparedBangumiImport, opts: { [key: string]: any }, editor: AutoEditor): void {
+        if (!prepared.supported) {
+            editor.pushWarning(Math.random() < 0.9 ? prepared.message : "什么都导入只会害了你");
+            return;
+        }
+
+        const wantsTrackInfo = optionEnabled(opts.trackList) || optionEnabled(opts.credits);
+        const { name, summary, infobox, metaTags } = prepared.subjectInfo;
+
+        // 先上锁，保证下面的曲目解析/时长同步不会在 Infobox 写入前改动旧内容。
+        editor.setInfoBoxCreditsLocked(optionEnabled(opts.infoBoxCreditsLocked));
+        editor.setSID(prepared.sid);
+
+        if (optionEnabled(opts.titleIntro)) {
+            editor.editTitleIntro(name, summary);
+        }
+        if (optionEnabled(opts.metaTags)) {
+            editor.setMetaTags(metaTags);
+        }
+        if (wantsTrackInfo && prepared.trackInfo) {
+            editor.setTrackInfo(prepared.trackInfo, 'import', {
+                tracks: optionEnabled(opts.trackList),
+                credits: optionEnabled(opts.credits),
+            });
+            if (optionEnabled(opts.length)) {
+                const discSeconds = discSecondsOf(prepared.trackInfo.discs);
                 const total = discSeconds.reduce<number>((sum, s) => sum + (s ?? 0), 0);
                 applyDurationField(editor, discSeconds, total);
             }
         }
-
-        if (opts.titleIntro) {
-            const { name, summary } = await this.subjectInfo!;
-            editor.editTitleIntro(name, summary);
+        if (optionEnabled(opts.infobox)) {
+            if (optionEnabled(opts.infoboxPreserve)) {
+                editor.setInfoBoxRaw(infobox);
+            } else {
+                editor.setInfoBox(infobox, !!opts.infoboxOverride);
+            }
         }
-
-        if (opts.infobox) {
-            const { infobox, metaTags } = await this.subjectInfo!;
-            editor.setInfoBox(infobox, opts.infoboxOverride);
-            editor.setMetaTags(metaTags);
-        }
-
         if (opts.infoboxKeepRelaField) {
             editor.unlinkInfoBoxField('艺术家');
         }
-
-        if (opts.importRela) {
-            if (rela === null) {
-                rela = await getSubjectRelaPerson(this.sid);
-            }
-            editor.importRela(Array.from(new Set(rela.map(x => x.id))));
-        }
-
         editor.done();
+    }
+
+    async apply(opts: { [key: string]: any }, editor: AutoEditor): Promise<void> {
+        const prepared = await this.prepare(opts, editor);
+        this.commit(prepared, opts, editor);
     }
 }
 

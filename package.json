@@ -6,6 +6,7 @@
     "postinstall": "node -e \"require('fs').copyFileSync('node_modules/web-tree-sitter/web-tree-sitter.wasm', 'static/web-tree-sitter.wasm')\"",
     "dev": "vite dev",
     "build": "vite build",
+    "test": "vitest run",
     "preview": "npm run build && wrangler dev",
     "check": "wrangler types --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
@@ -30,6 +31,7 @@
     "unocss": "^66.7.5",
     "vite": "^8.2.0",
     "vite-plugin-devtools-json": "^1.1.0",
+    "vitest": "^5.1.2",
     "wrangler": "^4.97.0"
   },
   "type": "module",

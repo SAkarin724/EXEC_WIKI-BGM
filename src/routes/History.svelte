@@ -12,6 +12,8 @@
 		infoBox: string;
 		trackInfo: string;
 		desc: string;
+		/** Infobox 的 credits 自动同步是否上锁；旧历史记录没有这个字段。 */
+		infoBoxCreditsLocked?: boolean;
 	}
 
 	interface ContentEntry extends ContentState {

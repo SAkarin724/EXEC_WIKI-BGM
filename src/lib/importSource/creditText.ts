@@ -1,8 +1,6 @@
-import { INSTRUMENT_NAMES } from '$lib/instruments';
 import { orderedEntries } from '$lib/bangumiUtils';
-import { FORMAL_ROLES, lookupLyricRole, toChineseCreatorName } from './lyricCredits';
-import { PREFIXABLE_ROLES } from './common';
-import type { CreditCandidateFlag, Credits } from './common';
+import { recognizeCreditRole } from './lyricCredits';
+import type { CreditCandidateFlag, CreditLineCandidate, Credits } from './common';
 
 /**
  * 歌词头 credits 确认窗口用到的文本规则。
@@ -14,24 +12,18 @@ import type { CreditCandidateFlag, Credits } from './common';
  * → 其余一律 `custom-<原文>`。
  */
 
-const PREFIXABLE_RE = new RegExp(`^(${PREFIXABLE_ROLES.join('|')})-.+$`);
+
 
 /**
  * 人手输入的职位文本 → 写进 `credits` 的键；空串表示没填。
  *
  * 别名表（`人声` → `声乐-人声`、`录音棚` → `录音-录音棚`）在窗口里同样生效：
- * 手填与歌词自动识别共用 `lookupLyricRole`，不会出现两套规则。
+ * 手填与歌词自动识别共用 `recognizeCreditRole`，不会出现两套规则。
  */
 export function toRoleId(text: string): string {
 	const raw = text.trim();
 	if (!raw) return '';
-	if (raw.startsWith('custom-')) return raw;
-	if ((FORMAL_ROLES as string[]).includes(raw)) return raw;
-	const alias = lookupLyricRole(raw);
-	if (alias) return alias;
-	if ((INSTRUMENT_NAMES as string[]).includes(raw)) return `乐器-${raw}`;
-	if (PREFIXABLE_RE.test(raw)) return raw;
-	return `custom-${raw}`;
+	return recognizeCreditRole(raw).roleId;
 }
 
 /** `custom-调校` → `调校`，其余原样（与 `postprocess.displayRoleName()` 一致） */
@@ -88,6 +80,11 @@ export interface CreditRow {
 	flag?: CreditCandidateFlag | null;
 }
 
+/** 自动候选在窗口中的可编辑整行；与最终写入使用相同的规范职位和完整署名 */
+export function creditRowText(line: CreditLineCandidate): string {
+	return `${line.role}：${line.names.join('、')}`;
+}
+
 /** 一整行「职位：人名」→ 归一后的职位 ID + 人名（冒号前后都可留空） */
 export function parseRow(text: string): { roleId: string; names: string[] } {
 	const line = text.trim();
@@ -96,7 +93,7 @@ export function parseRow(text: string): { roleId: string; names: string[] } {
 	const rest = sep < 0 ? '' : line.slice(sep + 1);
 	return {
 		roleId: toRoleId(label),
-		names: splitNames(rest).map(toChineseCreatorName)
+		names: splitNames(rest)
 	};
 }
 

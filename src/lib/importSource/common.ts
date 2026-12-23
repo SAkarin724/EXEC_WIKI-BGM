@@ -42,12 +42,16 @@ export interface AutoEditor {
     ) => void;
     setTrackInfoText: (text: string) => void;
     setInfoBox: (content: string, override: boolean) => void;
+    /** 原样写入 Infobox 源码，不解析后重新格式化 */
+    setInfoBoxRaw: (content: string) => void;
+    /** 是否暂停 credits 对 Infobox 的自动回写（不影响手动编辑） */
+    setInfoBoxCreditsLocked: (locked: boolean) => void;
     setInfoBoxField: (field: string, value: string | [string, string][], options?: { editOnly?: boolean }) => boolean;
     unlinkInfoBoxField: (field: string) => void;
     setMetaTags: (tags: string[]) => void;
     /** 从 URL 拉取封面图并设为当前条目的封面（失败时抛错） */
     setCover: (url: string) => Promise<void>;
-    importRela: (pids: number[]) => void;
+    importRela: (pids: number[]) => Promise<void>;
     setSID: (sid: number) => void;
     pushWarning: (warning: string) => void;
     done: () => void;
@@ -111,8 +115,8 @@ export interface CreditLineCandidate {
     label: string;
     /** 切分后的人名 */
     names: string[];
-    /** 识别出的正式职位；null = 未识别（采用时写成 `custom-<label>`） */
-    role: string | null;
+    /** 写入 credits 的规范职位 ID；无法归类的标签已经带有 `custom-` 前缀 */
+    role: string;
     /** 自动识别里不太常见、需要校对确认的地方 */
     flag?: CreditCandidateFlag;
 }

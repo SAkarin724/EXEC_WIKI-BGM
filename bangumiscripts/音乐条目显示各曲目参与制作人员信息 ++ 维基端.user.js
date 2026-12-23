@@ -2917,25 +2917,29 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
       color: #e07f88 !important;
     }
 
-    /* 标题旁的 EXEC 跳转入口：平时只是次要文字，悬停或键盘聚焦才显框；透明边框预留位置，避免出现时抖动 */
+    /* 标题旁的 EXEC 导入入口：无框无底，平时是比标题更淡的次要文字；悬停和键盘聚焦才强调 */
     #exec-wiki-subject-jump {
       display: inline-block;
-      margin-left: 6px;
-      padding: 2px 6px;
-      border: 1px solid transparent;
-      border-radius: 4px;
+      margin-left: 8px;
+      padding: 2px 0;
+      border: 0;
+      background: transparent;
       font-size: 12px;
       font-weight: 400;
       line-height: 1.5;
       text-decoration: none;
       vertical-align: middle;
       white-space: nowrap;
-      background: transparent;
+      opacity: 0.75;
     }
 
     #exec-wiki-subject-jump:hover,
     #exec-wiki-subject-jump:focus-visible {
-      border-color: currentColor;
+      color: var(--primary-color, #f09199);
+      opacity: 1;
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
     }
 
     /* 底子直接吃 bgm 自带的按钮规则（button.inputBtn：主色底、白字、50px 圆角、
@@ -5523,6 +5527,8 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
      * 条目页标题右侧的工具入口，紧邻标题链接只留 2px，方便从当前条目直接带 ID 过去。
      */
     function injectExecTitleEntry() {
+        if (!isExecTitleEntryVisible()) return;
+
         const nameSingle = document.querySelector("h1.nameSingle");
         if (!nameSingle || nameSingle.querySelector("#exec-wiki-subject-jump")) return;
 
@@ -5537,12 +5543,118 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         const a = document.createElement("a");
         a.id = "exec-wiki-subject-jump";
         a.href = buildExecWikiSubjectUrl(subjectId);
-        a.textContent = "跳转到EXEC_WIKI-BGM/";
+        a.textContent = "↗";
         a.title = "在 EXEC_WIKI-BGM 中导入此条目";
+        a.setAttribute("aria-label", "在 EXEC_WIKI-BGM 中导入此条目");
 
         // 紧跟标题节点插入，中间不留下会让间距变大的空白文本节点。
         titleAnchor.insertAdjacentElement("afterend", a);
     }
+
+    /* ---------标题旁 EXEC 入口开关--------- */
+    // 存到站点云配置，键名沿用显示端命名习惯；值只有 on / off。
+    const EXEC_TITLE_ENTRY_VISIBLE_KEY = "staffExecTitleEntryVisible";
+    let execTitleEntryVisible = true;
+
+    function normalizeExecTitleEntryVisible(value) {
+        return value === "off" ? "off" : "on";
+    }
+
+    // 读：优先站点云配置，不可用时回退 localStorage，再兜底默认显示。
+    function safeGetExecTitleEntryVisible() {
+        try {
+            if (typeof chiiApp !== "undefined" && chiiApp.cloud_settings) {
+                const val = chiiApp.cloud_settings.get(EXEC_TITLE_ENTRY_VISIBLE_KEY);
+                if (val !== undefined && val !== null && val !== "") {
+                    return normalizeExecTitleEntryVisible(val);
+                }
+            }
+        } catch (e) {
+            console.warn("[staff-patch] get title entry config failed:", e);
+        }
+        try {
+            const cached = localStorage.getItem(EXEC_TITLE_ENTRY_VISIBLE_KEY);
+            if (cached !== null) return normalizeExecTitleEntryVisible(cached);
+        } catch (e) {
+            console.warn("[staff-patch] read local title entry config failed:", e);
+        }
+        return "on";
+    }
+
+    // 写：先落云配置，失败再落 localStorage，保证本次会话仍能记住。
+    function safeUpdateExecTitleEntryVisible(value) {
+        const normalized = normalizeExecTitleEntryVisible(value);
+        try {
+            if (typeof chiiApp !== "undefined" && chiiApp.cloud_settings) {
+                chiiApp.cloud_settings.update({ [EXEC_TITLE_ENTRY_VISIBLE_KEY]: normalized });
+            }
+            return;
+        } catch (e) {
+            console.warn("[staff-patch] update title entry config failed:", e);
+        }
+        try {
+            localStorage.setItem(EXEC_TITLE_ENTRY_VISIBLE_KEY, normalized);
+        } catch (e) {
+            console.warn("[staff-patch] write local title entry config failed:", e);
+        }
+    }
+
+    function isExecTitleEntryVisible() {
+        return execTitleEntryVisible;
+    }
+
+    // 按当前开关同步页面：隐藏时移除已插入的入口，显示时重新注入，页面内切换无需刷新。
+    function syncExecTitleEntryVisibility() {
+        const existing = document.getElementById("exec-wiki-subject-jump");
+        if (!execTitleEntryVisible) {
+            if (existing) existing.remove();
+            return;
+        }
+        if (!existing) injectExecTitleEntry();
+    }
+
+    // 注册到站点底部「个性化」面板：通用项按 name 覆盖，重复执行不会出现两项。
+    function registerExecTitleEntryConfig() {
+        if (typeof chiiLib === "undefined" || !chiiLib?.ukagaka?.addGeneralConfig) return false;
+
+        try {
+            chiiLib.ukagaka.addGeneralConfig({
+                title: "EXEC 导入入口",
+                name: EXEC_TITLE_ENTRY_VISIBLE_KEY,
+                type: "radio",
+                defaultValue: "on",
+                getCurrentValue: () => (execTitleEntryVisible ? "on" : "off"),
+                onChange: value => {
+                    execTitleEntryVisible = normalizeExecTitleEntryVisible(value) === "on";
+                    safeUpdateExecTitleEntryVisible(execTitleEntryVisible ? "on" : "off");
+                    syncExecTitleEntryVisibility();
+                },
+                options: [
+                    { value: "on", label: "显示" },
+                    { value: "off", label: "隐藏" }
+                ]
+            });
+            return true;
+        } catch (e) {
+            console.warn("[staff-patch] register title entry config failed:", e);
+            return false;
+        }
+    }
+
+    // 面板可能晚于脚本就绪：轮询到注册成功或超时为止，避免长驻定时器。
+    function bootExecTitleEntryConfig() {
+        execTitleEntryVisible = safeGetExecTitleEntryVisible() === "on";
+
+        if (registerExecTitleEntryConfig()) return;
+
+        let retry = 0;
+        const timer = setInterval(() => {
+            retry++;
+            if (registerExecTitleEntryConfig() || retry >= 40) clearInterval(timer);
+        }, 500);
+    }
+    /* ---------标题旁 EXEC 入口开关--------- */
+
 
     /** 修改栏的 EXEC 入口，由 init 安排在现有「编辑」入口之后追加。 */
     function injectModifyExecEntry() {
@@ -11663,6 +11775,9 @@ ${mode === "existing-pr-edit" && prInfo
 
         ensureStyle();
 
+        // 标题旁 EXEC 入口的显示开关：读取云配置并注册到站点「个性化」面板
+        bootExecTitleEntryConfig();
+
         installReceiverPatchCapture();
         armReceiverBackfillCapture();
 
@@ -11706,7 +11821,7 @@ ${mode === "existing-pr-edit" && prInfo
         injectRepairEntry();
         injectEditDetailEntry();
         injectModifyExecEntry();
-        injectExecTitleEntry();
+        syncExecTitleEntryVisibility();
         installEpCommentFlowEntry();
         installSonglistAutoPatchHook();
         installEditDetailAutoSubmitHook();

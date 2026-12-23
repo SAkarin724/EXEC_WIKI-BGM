@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         音乐条目显示各曲目参与制作人员信息 ++ 维基端
 // @namespace    org.sakarin.bgm.music.staff.patch
-// @version      0.8.4
+// @version      0.8.5
 // @description  为 Bangumi 音乐条目提供 staff 修复编辑、预览与提交功能
 // @author       GPT / SilenceAkarin
 // @match        https://bgm.tv/*
@@ -15,6 +15,12 @@
     "use strict";
 
     const WORKER_URL = "https://worker.sakarin724.top";
+    const EXEC_WIKI_BGM_ORIGIN = "https://exec-wiki-bgm.sakarin724.top";
+
+    function buildExecWikiSubjectUrl(subjectId) {
+        return `${EXEC_WIKI_BGM_ORIGIN}/subject/${subjectId}`;
+    }
+
     const APP_SUBMIT_KEY = "";
     const SESSION_KEY = "bgm_staff_display_session";
     // 真正走完一次授权的时刻（只在 worker 发回新 session 时写，校验/刷新一律不动它）
@@ -5472,6 +5478,64 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         relatedP.appendChild(a);
     }
 
+    /**
+     * 条目页标题右侧的工具入口，紧邻标题链接只留 2px，方便从当前条目直接带 ID 过去。
+     */
+    function injectExecTitleEntry() {
+        const nameSingle = document.querySelector("h1.nameSingle");
+        if (!nameSingle || nameSingle.querySelector("#exec-wiki-subject-jump")) return;
+
+        const subjectId = getSubjectId();
+        if (!subjectId) return;
+
+        const titleAnchor =
+            nameSingle.querySelector('a[property="v:itemreviewed"]') ||
+            nameSingle.querySelector('a[href*="/subject/"]');
+        if (!titleAnchor) return;
+
+        const a = document.createElement("a");
+        a.id = "exec-wiki-subject-jump";
+        a.href = buildExecWikiSubjectUrl(subjectId);
+        a.textContent = "跳转到EXEC_WIKI-BGM/";
+        a.title = "在 EXEC_WIKI-BGM 中导入此条目";
+        a.style.cssText = [
+            "display:inline-block",
+            "margin-left:2px",
+            "padding:2px 6px",
+            "border:1px solid currentColor",
+            "border-radius:4px",
+            "font-size:12px",
+            "font-weight:400",
+            "line-height:1.5",
+            "text-decoration:none",
+            "vertical-align:middle",
+            "white-space:nowrap",
+            "background:transparent"
+        ].join(";");
+
+        // 紧跟标题节点插入，中间不留下会让间距变大的空白文本节点。
+        titleAnchor.insertAdjacentElement("afterend", a);
+    }
+
+    /** 修改栏的 EXEC 入口，由 init 安排在现有「编辑」入口之后追加。 */
+    function injectModifyExecEntry() {
+        const relatedP = findModifyToolRow("修改");
+        if (!relatedP || relatedP.querySelector("#exec-wiki-modify-link")) return;
+
+        const subjectId = getSubjectId();
+        if (!subjectId) return;
+
+        relatedP.appendChild(document.createTextNode(" / "));
+
+        const a = document.createElement("a");
+        a.id = "exec-wiki-modify-link";
+        a.className = "l";
+        a.href = buildExecWikiSubjectUrl(subjectId);
+        a.textContent = "EXEC";
+        a.title = "在 EXEC_WIKI-BGM 中打开此条目";
+        relatedP.appendChild(a);
+    }
+
     function installReceiverPatchCapture() {
         const selectors = [
             "#execwb-receiver",
@@ -10886,6 +10950,8 @@ ${mode === "existing-pr-edit" && prInfo
 
         injectRepairEntry();
         injectEditDetailEntry();
+        injectModifyExecEntry();
+        injectExecTitleEntry();
         installEpCommentFlowEntry();
         installSonglistAutoPatchHook();
         installEditDetailAutoSubmitHook();

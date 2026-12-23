@@ -745,7 +745,7 @@ export class Release {
 			const groupTexts: string[] = [];
 			if (manual.length > 0) groupTexts.push(manual.join('、'));
 			merged.forEach(([names, creators]) =>
-				groupTexts.push(`${names.join(' & ')}：${creators.join('、')}`)
+				groupTexts.push(`${names.join(' & ')}: ${creators.join('、')}`)
 			);
 			result.push([base, [groupTexts.join(' / ')]]);
 		});

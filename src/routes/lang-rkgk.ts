@@ -257,7 +257,8 @@ function intoCredits(nodes: NodeInfo[]): CreditField[] {
 async function initTreeSitterParser() {
     await Parser.init();
     const parser = new Parser();
-    const rkgk = await TreeSitterLanguage.load("tree-sitter-rkgk.wasm");
+    // 静态资源在站点根目录；嵌套路由下相对路径会落到 /subject/ 等子路径而加载失败。
+    const rkgk = await TreeSitterLanguage.load("/tree-sitter-rkgk.wasm");
     parser.setLanguage(rkgk);
     return parser;
 }

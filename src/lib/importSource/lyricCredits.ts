@@ -43,16 +43,21 @@ const LYRIC_ROLE_ALIASES: Record<string, string> = {
     "作曲": "作曲", "曲": "作曲",
     "music": "作曲", "composer": "作曲", "composers": "作曲", "composed by": "作曲",
     "编曲": "编曲", "編曲": "编曲", "arrangement": "编曲", "arranger": "编曲", "arranged by": "编曲",
+    "和声编排": "编曲-和声编排", "voicing arrangement": "编曲-和声编排",
+    "弦乐编写": "编曲-弦乐编写", "strings arrangement": "编曲-弦乐编写",
+    "钢琴编写": "编曲-钢琴编写", "piano arrangement": "编曲-钢琴编写",
     "制作人": "制作人", "producer": "制作人", "produced by": "制作人",
     "混音": "混音", "混音师": "混音", "混音工程师": "混音", "mixing": "混音", "mix": "混音", "mixed by": "混音",
-    "母带": "母带制作", "母带制作": "母带制作", "母带工程师": "母带制作", "母带工程": "母带制作",
+    "母带": "母带制作", "母带制作": "母带制作", "母带工程师": "母带制作-母带工程师", "母带工程": "母带制作",
     "mastering": "母带制作", "mastered by": "母带制作",
-    "录音": "录音", "錄音": "录音", "录音师": "录音", "录音工程师": "录音", "recording": "录音", "recorded by": "录音",
+    "录音": "录音", "錄音": "录音", "录音师": "录音-录音师", "录音工程师": "录音", "recording": "录音", "recorded by": "录音",
     "录音棚": "录音-录音棚", "录音室": "录音-录音棚", "recording studio": "录音-Recording Studio",
-    "声乐": "声乐", "演唱": "声乐", "vocal": "声乐", "vocals": "声乐", "vocalist": "声乐",
+    "录音承办人": "录音-录音承办人", "录音监督": "录音-录音监督",
+    "声乐": "声乐", "演唱": "声乐-演唱", "vocal": "声乐-演唱", "vocals": "声乐-演唱", "vocalist": "声乐-演唱",
     "人声": "声乐-人声", "voice": "声乐-Voice",
     "和声": "和声", "和聲": "和声", "background vocals": "和声", "backing vocals": "和声",
     "合唱": "合唱", "choir": "合唱", "chorus": "合唱",
+    "无音区少年团": "合唱-无音区少年团",
     "乐器": "乐器", "演奏": "乐器", "instrument": "乐器", "instruments": "乐器", "instrumental": "乐器",
     "插图": "插图", "插画": "插图", "illustration": "插图", "illust": "插图", "illustrator": "插图",
     "设计": "设计", "design": "设计", "designer": "设计",
@@ -67,10 +72,16 @@ const LYRIC_ROLE_ALIASES: Record<string, string> = {
     "音响监督": "音响监督", "sound direction": "音响监督", "sound director": "音响监督",
 };
 
+/** 来源写法与用户采用的署名不同时，只收录有明确参照的名称 */
+const CREATOR_SOURCE_ALIASES: Record<string, string> = {
+    "林昱Evan": "林昱",
+    "SaltySalt": "Salty Salt",
+    "Sachiko Miyano": "宮野幸子",
+};
+
 /** 拉丁字母：双语写法「中文 + 空格 + 英文」的分界 */
 const RE_LATIN = /[A-Za-z]/;
-/** 汉字/间隔号，取人名里的中文前缀 */
-const RE_HAN_HEAD = /^[\p{Script=Han}·・]+/u;
+
 
 /**
  * 头部解析的源差异。
@@ -114,7 +125,6 @@ export function parseLyricCredits(text: string, options: LyricCreditOptions = {}
 
     for (const line of lyricLines(text, options)) {
         if (!line.text) continue;
-        if (line.time > 30) break;
         if (isInstrumentalNotice(line.text)) continue;
 
         // 人名一侧不设长度上限：`作曲 : A / B / C / D / E` 动辄一百多字，
@@ -233,13 +243,15 @@ function isInstrumentalNotice(text: string): boolean {
     return /纯音乐|纯音樂|请欣赏|請欣賞|没有填词|沒有填詞|instrumental/i.test(text);
 }
 
-/** 标签里出现句读符号基本就是歌词正文，不是职位 */
+/**
+ * 歌词头的标签可以有日文长职位、括注或暂未收录的写法。这里只排除明显是句子的标签，
+ * 能否映射到正式职位不影响它是不是一条待确认的 credits。
+ */
 function looksLikeRoleLabel(label: string): boolean {
     if (!label) return false;
-    if (/[（）()「」『』。！？!?，,；;：:]/.test(label)) return false;
-    // 单字标签只认职位表 / 乐器词表里的明确写法（`曲`、`箫`、`鼓`），
-    // 免得把歌词里「洛：…」的歌者标记当职位
-    return label.length > 1 || lookupRole(label) !== null || instrumentRole(label) !== null;
+    if (isWritableRoleId(label)) return true;
+    if (/[。！？!?]/.test(label)) return false;
+    return label.length > 1 || recognizeCreditRole(label).recognized;
 }
 
 interface RoleLine {
@@ -263,9 +275,7 @@ function looksLikeRoleLine(text: string): RoleLine | null {
 
     // 双语标签（`录音棚 Recording Studio`）会超过旧上限；先归一成中文再判断
     const rawLabel = m[1].trim();
-    const label = toChineseLabel(rawLabel);
-    // 不带拉丁字母的长标签基本是歌词正文；双语标签天然带拉丁，不受这条限制
-    if (!RE_LATIN.test(rawLabel) && label.length > 8) return null;
+    const label = isWritableRoleId(rawLabel) ? rawLabel : toChineseLabel(rawLabel);
     if (!looksLikeRoleLabel(label)) return null;
 
     return { rawLabel, label, names: m[2] };
@@ -281,6 +291,27 @@ function lookupRole(label: string): string | null {
  * 导出给确认窗口的 `toRoleId` 用：自动识别与人工手填必须落在同一套映射上，
  * 否则窗口里手打「人声」「录音棚」会和自动识别结果分叉。
  */
+function isWritableRoleId(text: string): boolean {
+    if (text.startsWith("custom-")) return text.length > "custom-".length;
+    if ((FORMAL_ROLES as readonly string[]).includes(text)) return true;
+    return PREFIXABLE_ROLES.some((base) => text.startsWith(`${base}-`) && text.length > base.length + 1);
+}
+
+/**
+ * 职位标签 -> 可写入的规范 ID。已经合法的 ID 不经过双语裁剪或别名转换，
+ * 因而保留来源写出的子职位、拉丁字母、编号甚至拼写。
+ */
+export function recognizeCreditRole(label: string): { roleId: string; recognized: boolean } {
+    const raw = label.trim();
+    if (!raw) return { roleId: "", recognized: false };
+    if (isWritableRoleId(raw)) return { roleId: raw, recognized: true };
+
+    const normalized = toChineseLabel(raw);
+    const roleId = lookupRole(normalized) ?? instrumentRole(normalized);
+    if (roleId) return { roleId, recognized: true };
+    return { roleId: `custom-${normalized || raw}`, recognized: false };
+}
+
 export function lookupLyricRole(label: string): string | null {
     return lookupRole(label) ?? instrumentRole(label);
 }
@@ -305,6 +336,7 @@ export function toChineseLabel(label: string): string {
     const text = label.trim();
     const i = text.search(/[A-Za-z]/);
     if (i <= 0) return text;
+    if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text.slice(0, i))) return text;
 
     // 中文前缀可能以括注/分隔符收尾（`巴扬（Bayan）`），一并去掉
     const head = text
@@ -323,17 +355,24 @@ export function toChineseCreatorName(name: string): string {
     const text = name.trim();
     if (!text) return text;
 
-    // 末尾括号可能是团体名，先摘出来再裁
+    const known = CREATOR_SOURCE_ALIASES[text];
+    if (known) return known;
+
+    const atCircle = /^(.+?)\s*@\s*(.+)$/.exec(text);
+    if (atCircle && !text.startsWith("《")) return `${atCircle[1].trim()} @${atCircle[2].trim()}`;
+
+    // 末尾括号可能是别名或团体名，单独保留；全角括号归一成参考写法。
     const m = /^(.*?)\s*[（(]\s*([^（）()]*?)\s*[）)]$/.exec(text);
     const main = m ? m[1].trim() : text;
     const group = m ? m[2].trim() : "";
 
-    const head = RE_HAN_HEAD.exec(main)?.[0] ?? "";
-    const rest = main.slice(head.length).trim();
-    // 至少两个汉字前缀 + 后面还有拉丁字母，才认定是「中文 + 英文」的并排写法
-    if (head.length < 2 || !RE_LATIN.test(rest)) return text;
+    const cjk = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}·・ー]`;
+    const cjkName = new RegExp(`^(${cjk}+(?:\\s+${cjk}+)*)(?:\\s+([A-Za-z].*))?$`, "u").exec(main);
+    if (!cjkName || !/\p{Script=Han}|\p{Script=Kana}/u.test(cjkName[1])) return text;
 
-    return group ? `${head} (${group})` : head;
+    const primary = cjkName[1].replace(/\s+/g, "");
+    if (!primary) return text;
+    return group ? `${primary} (${group})` : primary;
 }
 
 /**
@@ -350,6 +389,10 @@ function pushCandidates(
     names: string[],
     raw: string
 ): void {
+    if (isWritableRoleId(rawLabel)) {
+        out.push({ raw, label: rawLabel, names, role: rawLabel });
+        return;
+    }
     const parts = rawLabel
         .split(/[\/／＆&、]/)
         .map((s) => toChineseLabel(s.trim()))
@@ -364,7 +407,7 @@ function pushCandidates(
         }
     }
 
-    out.push({ raw, label, names, role: resolveRole(label) });
+    out.push({ raw, label, names, role: recognizeCreditRole(label).roleId });
 }
 
 /**
@@ -390,7 +433,8 @@ function splitNestedRole(label: string, nameText: string): { role: string; names
 
 /** 标签 -> 正式职位：先查职位别名表，再查乐器词表（`巴扬` → `乐器-巴扬`） */
 function resolveRole(label: string): string | null {
-    return lookupLyricRole(label);
+    const result = recognizeCreditRole(label);
+    return result.recognized ? result.roleId : null;
 }
 
 /** 同一曲目里同一个正式职位出现多次时合并人名（未识别的行各自保留，便于分别判断） */
@@ -399,10 +443,6 @@ export function mergeCandidates(lines: CreditLineCandidate[]): CreditLineCandida
     const byRole = new Map<string, CreditLineCandidate>();
 
     for (const line of lines) {
-        if (line.role === null) {
-            merged.push(line);
-            continue;
-        }
         const existing = byRole.get(line.role);
         if (existing) {
             existing.names = Array.from(new Set([...existing.names, ...line.names]));

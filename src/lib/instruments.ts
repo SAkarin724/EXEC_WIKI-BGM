@@ -157,6 +157,13 @@ const INSTRUMENT_ALIAS_EN: Record<string, string> = {
     percussions: "Percussion",
 };
 
+/** 只参与歌词识别的来源写法；保留原拼写，不加入补全词表 */
+const INSTRUMENT_RECOGNITION_ONLY: Record<string, string> = {
+    saxphone: "Saxphone",
+    "1st violin": "1st Violin",
+    "2nd violin": "2nd Violin",
+};
+
 /** `Violin Solo` / `Guitar Solo`：solo 只是「独奏」修饰，乐器本体在它前面 */
 const RE_SOLO_SUFFIX = /\s+solo$/i;
 
@@ -187,6 +194,9 @@ function lookupInstrument(label: string): string | null {
     const lower = text.toLowerCase();
     const en = EN_BY_LOWER.get((INSTRUMENT_ALIAS_EN[lower] ?? text).toLowerCase());
     if (en && !GENERIC_NAMES.has(en)) return `乐器-${en}`;
+
+    const sourceName = INSTRUMENT_RECOGNITION_ONLY[lower];
+    if (sourceName) return `乐器-${sourceName}`;
 
     return null;
 }

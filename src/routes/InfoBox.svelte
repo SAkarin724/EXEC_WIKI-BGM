@@ -9,6 +9,7 @@
 		resetReactiveFields,
 		storeRecentCombo as metaTagStoreRecentCombo
 	} from '$lib/richInfoBox/RichInfoBox.svelte';
+	import { editWikiSourceField, editWikiSourceFields } from '$lib/richInfoBox/wikiSource';
 
 	export { unlinkField };
 
@@ -120,31 +121,11 @@
 		customRows?: Set<string>
 	): void {
 		if (!modeRich) {
-			const newKeys = new Set(entries.map(([k]) => k));
-			let lines = value.split('\n');
-			// Only drop field lines that were previously synced from custom roles
-			// (customRows) and are no longer in the summary. Other existing lines
-			// (e.g. manually added fields) are preserved.
-			if (customRows) {
-				lines = lines.filter((line) => {
-					const m = /^\|(.+)=/.exec(line);
-					if (!m) return true; // keep non-field lines ({{Infobox ... and }})
-					const k = m[1].trim();
-					if (!customRows.has(k)) return true;
-					return newKeys.has(k) || (protectedKeys?.has(k) ?? false);
-				});
-			}
-			entries.forEach(([key, val]) => {
-				const i = lines.findIndex((line) => line.startsWith(`|${key}=`));
-				if (!val && i === -1) return;
-				const editLine = `|${key}= ${val}`;
-				if (i === -1) {
-					lines.splice(lines.length - 1, 0, editLine);
-				} else {
-					lines[i] = editLine;
-				}
-			});
-			value = lines.join('\n');
+			const newKeys = new Set(entries.map(([key]) => key));
+			const removeKeys = [...(customRows ?? [])].filter(
+				(key) => !newKeys.has(key) && !(protectedKeys?.has(key) ?? false)
+			);
+			value = editWikiSourceFields(value, entries, removeKeys);
 		} else {
 			editRich(entries, valueWiki.data, protectedKeys, customRows);
 		}
@@ -156,47 +137,9 @@
 	): boolean {
 		// 源码模式只改目标字段（标量一行，或数组 {...} 整块），保持其余原文格式不变。
 		if (!modeRich) {
-			const lines = value.split('\n');
-			const index = lines.findIndex((line) => line.startsWith(`|${key}=`));
-			if (editOnly && index === -1) return false;
-			const eol = value.includes('\r\n') ? '\r' : '';
-			const replacement =
-				typeof fieldValue === 'string'
-					? [`|${key}= ${fieldValue}`]
-					: [`|${key}= {`, ...fieldValue.map(([k, v]) => `[${k}|${v}]`), '}'];
-			if (index === -1) {
-				lines.splice(
-					Math.max(0, lines.length - 1),
-					0,
-					...replacement.map((line) => line + eol)
-				);
-			} else {
-				let end = index;
-				const afterEquals = lines[index].slice(lines[index].indexOf('=') + 1).trimStart();
-				if (afterEquals.startsWith('{')) {
-					let depth = 0;
-					for (let i = index; i < lines.length; i++) {
-						for (const ch of lines[i]) {
-							if (ch === '{') depth++;
-							else if (ch === '}') depth--;
-						}
-						if (depth <= 0) {
-							end = i;
-							break;
-						}
-					}
-				}
-				if (
-					replacement.length === 1 &&
-					index === end &&
-					lines[index].replace(/\r$/, '') === replacement[0]
-				) {
-					return true;
-				}
-				lines.splice(index, end - index + 1, ...replacement.map((line) => line + eol));
-			}
-			value = lines.join('\n');
-			return true;
+			const result = editWikiSourceField(value, key, fieldValue, { editOnly });
+			if (result.changed) value = result.text;
+			return result.found || !editOnly;
 		}
 		try {
 			ensureRich();

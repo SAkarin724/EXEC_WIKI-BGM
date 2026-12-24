@@ -5,8 +5,9 @@
 		buttonId: string;
 		shown: boolean;
 		children: () => any;
+		layerClass?: string;
 	}
-	let { buttonId, shown = $bindable(), children }: PanelProps = $props();
+	let { buttonId, shown = $bindable(), children, layerClass = 'z-2' }: PanelProps = $props();
 	let node: HTMLElement | undefined = $state();
 
 	function handleClick(event: MouseEvent) {
@@ -27,7 +28,7 @@
 	{#if shown}
 		<div
 			id="menu"
-			class="fixed z-2 top-0 right-0 w-100 h-svh bg-bgm-beige border border-gray-200 shadow-xl overflow-y-auto"
+			class="fixed {layerClass} top-0 right-0 w-100 h-svh bg-bgm-beige border border-gray-200 shadow-xl overflow-y-auto"
 			transition:fly={{ x: 500, opacity: 1 }}
 			bind:this={node}
 		>

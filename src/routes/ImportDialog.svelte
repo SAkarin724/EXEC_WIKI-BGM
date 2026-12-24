@@ -14,12 +14,32 @@
 	import Button from './Button.svelte';
 	import CreditReviewDialog from './CreditReviewDialog.svelte';
 	import { tooltip } from '$lib/Tooltip.svelte';
+	import type { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
+	interface ReviewRelations {
+		removed: string[];
+		dupResolution: [string, number][];
+	}
 	interface ImportDialogProps {
 		show: boolean;
 		editor: AutoEditor;
+		dupResolution: SvelteMap<string, number>;
+		removedRela: SvelteSet<string>;
+		showRelaDB?: boolean;
+		libraryVersion?: number;
+		reviewing?: boolean;
+		onrelationscommit?: (relations: ReviewRelations) => void;
 	}
-	let { show = $bindable(), editor }: ImportDialogProps = $props();
+	let {
+		show = $bindable(),
+		editor,
+		dupResolution,
+		removedRela,
+		showRelaDB = $bindable(),
+		libraryVersion = 0,
+		reviewing = $bindable(false),
+		onrelationscommit
+	}: ImportDialogProps = $props();
 
 	let importURL = $state('');
 	let currentSourceOptions: Record<string, any> = $state({});
@@ -72,6 +92,7 @@
 			if (reviewData) {
 				pendingReview = { source, opts };
 				reviewError = null;
+				reviewing = true;
 				reviewRequest = { data: reviewData };
 				return;
 			}
@@ -80,14 +101,16 @@
 		await source.apply(opts, editor);
 	}
 
-	async function confirmReview(decisions: CreditReviewDecision[]) {
+	async function confirmReview(decisions: CreditReviewDecision[], relations: ReviewRelations) {
 		const pending = pendingReview;
 		if (!pending || reviewBusy) return;
 		reviewBusy = true;
 		reviewError = null;
 		try {
 			await pending.source.apply({ ...pending.opts, creditReview: decisions }, editor);
+			onrelationscommit?.(relations);
 			pendingReview = null;
+			reviewing = false;
 			reviewRequest = null;
 		} catch (e) {
 			reviewError = e instanceof Error ? e.message : String(e);
@@ -99,8 +122,10 @@
 	function cancelReview() {
 		if (reviewBusy) return;
 		pendingReview = null;
+		reviewing = false;
 		reviewRequest = null;
 		reviewError = null;
+		show = false;
 	}
 </script>
 
@@ -169,6 +194,10 @@
 		data={reviewRequest.data}
 		busy={reviewBusy}
 		error={reviewError}
+		{dupResolution}
+		{removedRela}
+		bind:showRelaDB
+		{libraryVersion}
 		oncancel={cancelReview}
 		onconfirm={confirmReview}
 	/>

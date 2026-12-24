@@ -49,8 +49,10 @@
 		bgmUID: string;
 		closeRelaDB: () => void;
 		class?: string;
+		/** 库内人物新增、更新或同步后通知正在比对关联的界面。 */
+		onlibrarychange?: () => void;
 	}
-	let { bgmUID = $bindable(), closeRelaDB, class: class_ = '' }: RelaDBProps = $props();
+	let { bgmUID = $bindable(), closeRelaDB, class: class_ = '', onlibrarychange }: RelaDBProps = $props();
 
 	let lastExportTime = localStorage$state('last-export-time', Date.now());
 	let exportReminder = $derived.by(() => {
@@ -79,6 +81,7 @@
 			toast(`已在关联库中更新 ${p.name}`);
 		}
 		perturbSettings();
+		onlibrarychange?.();
 	}
 
 	function perturbSettings() {
@@ -135,6 +138,7 @@
 				await importPersonCreated(bgmUID, 1);
 				await updateCount();
 				perturbSettings();
+				onlibrarychange?.();
 			}}
 		>
 			同步最近创建人物
@@ -144,6 +148,7 @@
 				await importRelaHistory(bgmUID, 1);
 				await updateCount();
 				perturbSettings();
+				onlibrarychange?.();
 			}}
 		>
 			同步最近关联编辑

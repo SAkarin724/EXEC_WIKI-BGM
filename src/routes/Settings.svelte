@@ -61,12 +61,17 @@
 		showSettings: boolean;
 		showRelaDB: boolean;
 		metaTagsRecentCombosState: { val: Record<string, string[][]> };
+		/** 确认窗口打开时，把原有固定入口与抽屉提到窗口之上。 */
+		raised?: boolean;
+		onlibrarychange?: () => void;
 	}
 	let {
 		settings: __settings = $bindable(),
 		showSettings = $bindable(),
 		showRelaDB = $bindable(),
-		metaTagsRecentCombosState
+		metaTagsRecentCombosState,
+		raised = false,
+		onlibrarychange
 	}: SettingsProps = $props();
 	// 啊，最后还是得上元编程么……
 	// The settings (__settings) object pass-in is a normal object, but the settings object within the component is a Proxy.
@@ -181,7 +186,7 @@
 	});
 </script>
 
-<div class="fixed bottom-0 right-[3rem]">
+<div class="fixed bottom-0 right-[3rem]{raised ? ' z-[6]' : ''}">
 	<a href="/docs" target="_blank">
 		<Button class="p-1.5 bg-bgm-lightergrey text-[1rem]" onclick={async () => {}}>
 			指南<LinkSvg />
@@ -197,7 +202,7 @@
 	</Button>
 {/snippet}
 
-<Panel buttonId="execwb-settings" bind:shown={showSettings}>
+<Panel buttonId="execwb-settings" bind:shown={showSettings} layerClass={raised ? 'z-[7]' : 'z-2'}>
 	<div class={panelElClass}>
 		<h2 class="text-bgm-pink">设置</h2>
 	</div>
@@ -259,9 +264,9 @@
 	</div>
 {/snippet}
 
-<Panel buttonId="execwb-reladb" bind:shown={showRelaDB}>
+<Panel buttonId="execwb-reladb" bind:shown={showRelaDB} layerClass={raised ? 'z-[7]' : 'z-2'}>
 	<div class={panelElClass}>
 		<h2 class="text-bgm-pink">关联数据库</h2>
 	</div>
-	<RelaDb class={panelElClass} bind:bgmUID={settings.bgmUID} {closeRelaDB} />
+	<RelaDb class={panelElClass} bind:bgmUID={settings.bgmUID} {closeRelaDB} {onlibrarychange} />
 </Panel>

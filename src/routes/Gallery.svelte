@@ -12,13 +12,19 @@
 		removedRela: SvelteSet<string>;
 		showRelaDB: boolean;
 		class?: string;
+		/** 确认窗口只展示指定条目；不传时保持主工具展示全部。 */
+		visibleNames?: ReadonlySet<string> | null;
+		/** 确认窗口把同一组头像整体靠右，宽度不够时使用原生横向滚动。 */
+		alignRight?: boolean;
 	}
 	let {
 		relaMap,
 		dupResolution = $bindable(),
 		removedRela = $bindable(),
 		showRelaDB = $bindable(),
-		class: class_ = ''
+		class: class_ = '',
+		visibleNames = null,
+		alignRight = false
 	}: GalleryProps = $props();
 	let name2staff = $derived(resolveRelaMap(relaMap, Array.from(dupResolution.entries())));
 
@@ -27,6 +33,7 @@
 			// 连接词 / 角色曲写法的整条名字不可能对应到某个人物，不作为条目出现
 			// （它的各个单元会各自成为条目）
 			.filter((name) => !isComposedName(name))
+			.filter((name) => !visibleNames || visibleNames.has(name))
 			.map((name) => {
 				if (removedRela.has(name)) {
 					const firstCodepoint = name[Symbol.iterator]().next().value ?? '';
@@ -80,7 +87,9 @@
 </script>
 
 <div
-	class="{class_} w-full flex flex-col flex-wrap-reverse flex-justify-start flex-content-start overflow-auto pl-5"
+	class="{class_} w-full flex flex-col flex-wrap-reverse overflow-auto {alignRight
+		? 'review-gallery-right'
+		: 'flex-justify-start flex-content-start pl-5'}"
 	style="scrollbar-width: thin;"
 >
 	{#each relaEntries as { name, m, pfp } (name)}
@@ -106,8 +115,17 @@
 					: (ev) => {
 							currentDisambiguation = currentDisambiguation === name ? undefined : name;
 							const pos = (ev.target as HTMLElement).getBoundingClientRect();
-							menuTop = pos.bottom + 5;
-							menuRight = window.innerWidth - pos.right - 7;
+							const host = (ev.currentTarget as HTMLElement).closest('.review-window') as HTMLElement | null;
+							if (alignRight && host) {
+								// 确认窗口按 80% 展示，绝对定位坐标要换算回窗口自己的缩放空间。
+								const hostRect = host.getBoundingClientRect();
+								const zoom = hostRect.width / host.offsetWidth || 1;
+								menuTop = (pos.bottom - hostRect.top) / zoom + 5;
+								menuRight = (hostRect.right - pos.right) / zoom - 7;
+							} else {
+								menuTop = pos.bottom + 5;
+								menuRight = window.innerWidth - pos.right - 7;
+							}
 						}}
 			>
 				<img

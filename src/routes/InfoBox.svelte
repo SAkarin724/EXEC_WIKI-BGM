@@ -207,6 +207,8 @@
 			return false;
 		}
 		editRich([[key, fieldValue]], valueWiki.data);
+		// 外部导入没有输入事件触发 RichInfoBox 的 update；写回模块值，由现有同步 effect 对外发送。
+		value = JSON.stringify(valueWiki);
 		return true;
 	}
 

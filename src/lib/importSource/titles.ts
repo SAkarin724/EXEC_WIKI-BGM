@@ -85,6 +85,22 @@ function splitBilingual(name: string): { zh: string; en: string } | null {
     return { zh, en };
 }
 
+/** 中英并列曲目末尾共用的 instrumental 后缀：不是英文副标题的一部分，拆分后两行都保留。 */
+function splitBilingualInstrumental(name: string): { zh: string; en: string } | null {
+    const match = /^(.*?)\s*[（(]\s*(instrumental)\s*[）)]\s*$/i.exec(name.trim());
+    if (!match) return null;
+    const bilingual = splitBilingual(match[1]);
+    if (!bilingual) return null;
+    const suffix = ` (${match[2]})`;
+    return { zh: `${bilingual.zh}${suffix}`, en: `${bilingual.en}${suffix}` };
+}
+
+/** 确认窗口的只读来源初值：普通双语、带 instrumental 后缀的双语，以及无法拆分时整条作首行。 */
+export function splitReviewTitle(name: string): { zh: string; en: string } {
+    const text = String(name ?? '').trim();
+    return splitBilingualInstrumental(text) ?? albumBilingual(text) ?? { zh: text, en: '' };
+}
+
 /**
  * 曲名 -> 标题与 `// 注释`。
  *
@@ -98,6 +114,11 @@ export function trackTitleOf(
     opts: TitleOptions
 ): { title: string; comment: string } {
     const raw = name.trim();
+    const instrumental = opts.splitTitle ? splitBilingualInstrumental(raw) : null;
+    if (instrumental) {
+        const comments = Array.from(new Set([instrumental.en, altName.trim()].filter(Boolean)));
+        return { title: instrumental.zh, comment: comments.join(' // ') };
+    }
     const paren = opts.splitTitle || opts.alias ? splitTrailingParen(raw) : null;
     const base = paren ? paren.main : raw;
     const bilingual = opts.splitTitle ? splitBilingual(base) : null;

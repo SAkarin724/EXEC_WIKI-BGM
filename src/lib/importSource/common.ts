@@ -140,11 +140,21 @@ export interface CreditReviewData {
     sourceName?: string;
 }
 
+/** 确认窗口里人工改过的正式曲名与英文副标题；只有实际修改时才随决定带出。 */
+export interface CreditReviewTitleEdit {
+    /** 正式 track title，进入曲目表。 */
+    primary: string;
+    /** 英文副标题，进入导入写出的 `//` 注释；允许清空。 */
+    secondary: string;
+}
+
 /** 确认窗口的产出：每首曲目（以及条目级那一节）最终采用的职员 */
 export interface CreditReviewDecision {
     /** 曲目 ID；0 = 条目级（专辑）那一节，写入曲目信息的条目级 credits */
     songId: number;
     credits: Credits;
+    /** 缺省 = 标题未改动，仍按来源与导入选项处理 */
+    titleEdit?: CreditReviewTitleEdit;
 }
 
 export interface SearchResultEntry {

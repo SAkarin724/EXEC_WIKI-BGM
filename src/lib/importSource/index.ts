@@ -9,6 +9,7 @@ import type {
     CreditReviewTrack,
     CreditReviewData,
     CreditReviewDecision,
+    CreditReviewTitleEdit,
     TrackInfoWriteOptions
 } from "./common";
 
@@ -23,7 +24,8 @@ export type {
     CreditCandidateFlag,
     CreditReviewTrack,
     CreditReviewData,
-    CreditReviewDecision
+    CreditReviewDecision,
+    CreditReviewTitleEdit
 }
 
 export { parseTrackList, type TrackListParseOptions } from './tracklist';

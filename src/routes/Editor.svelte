@@ -382,6 +382,18 @@
 	let showRelaDB = $state(false);
 	let showImportDialog = $state(false);
 	let showSubmitDialog = $state(false);
+	let reviewActive = $state(false);
+	let relationRevision = $state(0);
+
+	function commitReviewRelations(relations: {
+		removed: string[];
+		dupResolution: [string, number][];
+	}) {
+		removedRela.clear();
+		for (const name of relations.removed) removedRela.add(name);
+		dupResolution.clear();
+		for (const [name, index] of relations.dupResolution) dupResolution.set(name, index);
+	}
 	let showTour = $state(settingsState.val.bgmUID === '');
 
 	let optMode = $state(false);
@@ -786,6 +798,8 @@
 		bind:showSettings
 		bind:showRelaDB
 		{metaTagsRecentCombosState}
+		raised={reviewActive}
+		onlibrarychange={() => (relationRevision += 1)}
 	/>
 	<Toast />
 	<Scenario
@@ -823,7 +837,16 @@
 			}
 		}}
 	/>
-	<ImportDialog bind:show={showImportDialog} {editor} />
+	<ImportDialog
+		bind:show={showImportDialog}
+		{editor}
+		{dupResolution}
+		{removedRela}
+		bind:showRelaDB
+		libraryVersion={relationRevision}
+		bind:reviewing={reviewActive}
+		onrelationscommit={commitReviewRelations}
+	/>
 	<SubmitDialog
 		bind:show={showSubmitDialog}
 		getSubjectData={marshal}

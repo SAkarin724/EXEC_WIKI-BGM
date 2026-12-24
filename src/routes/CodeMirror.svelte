@@ -65,6 +65,8 @@
 		readonly?: boolean;
 		placeholder?: string | HTMLElement;
 		onchange?: (value: string) => void;
+		/** 主选区 head 所在行变化或编辑器获得焦点时，报告 0 起物理行号。 */
+		oncaretlinechange?: (line: number) => void;
 		filterPaste?: (text: string) => string;
 		flash?: { line: number; seq: number } | null;
 	};
@@ -83,6 +85,7 @@
 		readonly = false,
 		placeholder,
 		onchange,
+		oncaretlinechange,
 		filterPaste,
 		flash
 	}: CodeMirrorProps = $props();
@@ -90,13 +93,32 @@
 	let element: HTMLDivElement | undefined = $state();
 	let view: EditorView;
 
+	export function focus() {
+		view?.focus();
+	}
+
+	export function dispatchEffect(effect: StateEffect<unknown>) {
+		view?.dispatch({ effects: effect });
+	}
+
 	let update_from_prop = false;
 	let first_config = true;
 
 	let state_extensions = $derived([
 		...get_base_extensions(useTab, tabSize, lineWrapping, placeholder, editable, readonly, lang),
 		...get_theme(theme, styles, highlightStyle),
-		...(extensions ?? [])
+		...([
+			...(extensions ?? []),
+			...(oncaretlinechange
+				? [
+						EditorView.updateListener.of((update) => {
+							if (!update.selectionSet && !update.focusChanged) return;
+							const head = update.state.selection.main.head;
+							oncaretlinechange(update.state.doc.lineAt(head).number - 1);
+						})
+					]
+				: [])
+		] as Extension[])
 	]);
 
 	$effect(() => {

@@ -277,6 +277,22 @@ export function buildDurationValue(
     return single > 0 ? secondsToHMS(single) : null;
 }
 
+/**
+ * 编辑器曲目表的播放时长：每碟累加当前已知的正时长，缺时长的曲目不参与求和。
+ * 与导入器的「整碟齐全才写」不同，手动编辑时只要有已知时长就同步最新合计。
+ */
+export function durationValueForTracks(
+    discs: ReadonlyArray<ReadonlyArray<{ duration?: number }>>
+): string | [string, string][] | null {
+    const discSeconds = discs.map((tracks) => {
+        const known = tracks
+            .map((track) => track.duration)
+            .filter((duration): duration is number => typeof duration === 'number' && duration > 0);
+        return known.length ? known.reduce((sum, duration) => sum + duration, 0) : null;
+    });
+    return buildDurationValue(discSeconds);
+}
+
 /** 把逐碟时长写进 Infobox 的「播放时长」；没有可用数据时保持原样。 */
 export function applyDurationField(
     editor: AutoEditor,

@@ -38,7 +38,7 @@
 		fromFormalRelease
 	} from './trackInfoWriter.ts';
 	import { localStorage$state } from './utils.svelte.ts';
-	import { buildDurationValue, type TrackInfoWriteOptions } from '$lib/importSource/common';
+	import { durationValueForTracks, type TrackInfoWriteOptions } from '$lib/importSource/common';
 
 	interface EditorProps {
 		/** 指定条目时自动导入；null 表示地址中的条目 ID 无效，未传则保持普通编辑模式。 */
@@ -81,6 +81,14 @@
 	// from the infobox while preserving every other (manually added) field.
 	let syncedCustomRows = $state(new Set<string>());
 	let pendingInfoBoxReset: ReturnType<typeof setTimeout> | null = null;
+	let lastDurationSignature = '';
+	// 只有曲目曾提供过时长，才由曲目同步负责清空播放时长；无时长的导入不碰模板值。
+	let durationSyncedFromTracks = false;
+
+	function resetDurationSync() {
+		lastDurationSignature = '';
+		durationSyncedFromTracks = false;
+	}
 
 	function cancelPendingInfoBoxReset() {
 		if (pendingInfoBoxReset !== null) {
@@ -285,6 +293,7 @@
 		}
 		descState.val = s.desc;
 		infoBoxCreditsLocked.val = s.infoBoxCreditsLocked ?? false;
+		resetDurationSync();
 	}
 
 	async function onUpdate(release: RawRelease) {
@@ -326,31 +335,21 @@
 			syncedCustomRows = customNames;
 		});
 	});
-	let lastDurationSignature = '';
 	$effect(() => {
-		// 曲目时长变化时同步 Infobox 的播放时长：逐碟判断，只写时长齐备的碟。
-		const discs = currentRelease.tracks.map((disc) => disc.map((tr) => tr.duration ?? null));
-		if (!discs.length) {
-			lastDurationSignature = '';
+		// 每次实际编辑曲目后都按已知时长重算；不能因暂时缺一首时长而保留旧的完整合计。
+		const value = durationValueForTracks(currentRelease.tracks);
+		if (value !== null) {
+			durationSyncedFromTracks = true;
+			const signature = JSON.stringify(value);
+			if (signature === lastDurationSignature) return;
+			lastDurationSignature = signature;
+			infoBox.editField('播放时长', value);
 			return;
 		}
-		const discSeconds = discs.map((d) =>
-			d.length && d.every((s) => typeof s === 'number' && s > 0)
-				? d.reduce<number>((a, s) => a + (s ?? 0), 0)
-				: null
-		);
-		const total = discSeconds.reduce<number>((a, s) => a + (s ?? 0), 0);
-		const value = buildDurationValue(discSeconds, total);
-		if (value === null) {
-			lastDurationSignature = '';
-			return;
-		}
-		// 以最终写入值做签名短路，避免重复写 $state
-		const signature = JSON.stringify(value);
-		if (signature === lastDurationSignature) return;
-		lastDurationSignature = signature;
-
-		infoBox.editField('播放时长', value);
+		lastDurationSignature = '';
+		if (!durationSyncedFromTracks) return;
+		durationSyncedFromTracks = false;
+		infoBox.editField('播放时长', '');
 	});
 
 	let settingsState = localStorage$state('settings', defaultSettings);
@@ -442,10 +441,12 @@
 			options?: TrackInfoWriteOptions
 		) => {
 			preserveCircleParenthesesOnNextParse = true;
+			resetDurationSync();
 			trackInfoState.val = writeTrackInfo(info, style, options);
 		},
 		setTrackInfoText: (text: string) => {
 			preserveCircleParenthesesOnNextParse = true;
+			resetDurationSync();
 			trackInfoState.val = text;
 		},
 		setInfoBox: (content: string, override: boolean) => {

@@ -85,20 +85,26 @@ function splitBilingual(name: string): { zh: string; en: string } | null {
     return { zh, en };
 }
 
-/** 中英并列曲目末尾共用的 instrumental 后缀：不是英文副标题的一部分，拆分后两行都保留。 */
-function splitBilingualInstrumental(name: string): { zh: string; en: string } | null {
+/** 末尾的 `(instrumental)` 是版本后缀，不是英文副标题或别名。 */
+function detachInstrumentalSuffix(name: string): { base: string; suffix: string } | null {
     const match = /^(.*?)\s*[（(]\s*(instrumental)\s*[）)]\s*$/i.exec(name.trim());
-    if (!match) return null;
-    const bilingual = splitBilingual(match[1]);
-    if (!bilingual) return null;
-    const suffix = ` (${match[2]})`;
-    return { zh: `${bilingual.zh}${suffix}`, en: `${bilingual.en}${suffix}` };
+    const base = match?.[1].trim();
+    return match && base ? { base, suffix: ` (${match[2]})` } : null;
 }
 
-/** 确认窗口的只读来源初值：普通双语、带 instrumental 后缀的双语，以及无法拆分时整条作首行。 */
+/** 来源有时把 instrumental 单独放在副标题里；这时它同样属于版本后缀。 */
+function altInstrumentalSuffix(altName: string): string {
+    const match = /^[（(]?\s*(instrumental)\s*[）)]?$/i.exec(altName.trim());
+    return match ? ` (${match[1]})` : '';
+}
+
+/** 确认窗口的只读来源初值：版本后缀只跟在正式曲名后，英文副标题不再重复它。 */
 export function splitReviewTitle(name: string): { zh: string; en: string } {
     const text = String(name ?? '').trim();
-    return splitBilingualInstrumental(text) ?? albumBilingual(text) ?? { zh: text, en: '' };
+    const instrumental = detachInstrumentalSuffix(text);
+    const parts = albumBilingual(instrumental?.base ?? text);
+    if (parts) return { zh: `${parts.zh}${instrumental?.suffix ?? ''}`, en: parts.en };
+    return { zh: instrumental ? `${instrumental.base}${instrumental.suffix}` : text, en: '' };
 }
 
 /**
@@ -107,6 +113,7 @@ export function splitReviewTitle(name: string): { zh: string; en: string } {
  * 「中英并列」勾上时，`英文（中文）`、`中文（英文）`、`中文 英文` 一律把另一语言挪进
  * 注释；「别名」勾上时源站给出的另一个名字（网易云的翻译名/别名、QQ 音乐的副标题）
  * 也补进注释。两个开关任一即可拆括注，免得关掉别名后 `英文（中文）` 的括号留在标题里。
+ * 末尾的 instrumental 始终留在正式曲名中，不参与别名或副标题的拆分。
  */
 export function trackTitleOf(
     name: string,
@@ -114,21 +121,21 @@ export function trackTitleOf(
     opts: TitleOptions
 ): { title: string; comment: string } {
     const raw = name.trim();
-    const instrumental = opts.splitTitle ? splitBilingualInstrumental(raw) : null;
-    if (instrumental) {
-        const comments = Array.from(new Set([instrumental.en, altName.trim()].filter(Boolean)));
-        return { title: instrumental.zh, comment: comments.join(' // ') };
-    }
-    const paren = opts.splitTitle || opts.alias ? splitTrailingParen(raw) : null;
-    const base = paren ? paren.main : raw;
+    const alt = altName.trim();
+    const instrumental = detachInstrumentalSuffix(raw);
+    const remainingAlt = altInstrumentalSuffix(alt) ? '' : alt;
+    const suffix = instrumental?.suffix ?? altInstrumentalSuffix(alt);
+    const rawBase = instrumental?.base ?? raw;
+    const paren = opts.splitTitle || opts.alias ? splitTrailingParen(rawBase) : null;
+    const base = paren ? paren.main : rawBase;
     const bilingual = opts.splitTitle ? splitBilingual(base) : null;
-    const aliasName = opts.splitTitle || opts.alias ? altName.trim() : "";
+    const aliasName = opts.splitTitle || opts.alias ? remainingAlt : "";
 
     const comment = Array.from(
         new Set([paren?.note ?? "", bilingual?.en ?? "", aliasName].filter(Boolean))
     ).join(" // ");
 
-    return { title: bilingual ? bilingual.zh : base, comment };
+    return { title: `${bilingual ? bilingual.zh : base}${suffix}`, comment };
 }
 
 /**

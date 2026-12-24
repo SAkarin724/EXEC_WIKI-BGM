@@ -101,9 +101,9 @@ export class Netease implements ImportSource {
     warning = warningTemplate3rdPartyWiki("网易云音乐");
     options = [
         { id: "trackList", text: "曲目列表", default: true },
-        { id: "credits", text: "制作人员", default: true },
+        { id: "credits", text: "曲目艺术家", default: true },
         { id: "titleIntro", text: "标题与简介", default: true },
-        { id: "splitTitle", text: "曲名/专辑名中英并列时只保留中文（英文写进曲目注释与专辑别名）", default: true },
+        { id: "splitTitle", text: "曲名/专辑名别名放入注释", default: true },
         { id: "lyricCredits", text: "歌词里的词曲信息（导入前会逐曲要你确认）", default: true },
         { id: "length", text: "播放时长", default: true },
         { id: "releaseDate", text: "发售日期", default: true },
@@ -131,8 +131,8 @@ export class Netease implements ImportSource {
      * 专辑本身没取到时不在这里报错（apply 会统一报），直接返回 null。
      */
     async review(opts: { [key: string]: any }): Promise<CreditReviewData | null> {
-        // 不导入制作人员时，歌词头里的词曲信息没有落点，别拿确认窗口拦人
-        if (!opts.lyricCredits || !opts.credits || !this.albumInfo) return null;
+        // 歌词头职员只由自己的开关控制，不依赖是否导入来源提供的曲目艺术家。
+        if (!opts.lyricCredits || !this.albumInfo) return null;
 
         let data: AlbumData;
         try {
@@ -215,11 +215,14 @@ export class Netease implements ImportSource {
             {
                 alias: !!opts.alias,
                 splitTitle: !!opts.splitTitle,
+                artists: !!opts.credits,
+                includeDuration: !!opts.length,
             },
             titleEdits
         );
+        const includeCredits = !!opts.credits || !!opts.lyricCredits;
 
-        if (opts.trackList || opts.credits) {
+        if (opts.trackList || includeCredits) {
             const company = data.album.company?.trim();
             const credits: Credits = opts.credits && company ? { 厂牌: [quoteLabel(company)] } : {};
             if (discs.length === 0) {
@@ -229,7 +232,7 @@ export class Netease implements ImportSource {
                 // 按人名反向聚合再排序——窗口里的行序、预览、落盘文本三者才能一致
                 editor.setTrackInfo({ credits, discs }, 'import', {
                     tracks: !!opts.trackList,
-                    credits: !!opts.credits,
+                    credits: includeCredits,
                 });
             }
         }
@@ -392,10 +395,15 @@ function albumAliases(album: NeteaseAlbum): string[] {
     );
 }
 
+interface AlbumBuildOptions extends TitleOptions {
+    artists: boolean;
+    includeDuration: boolean;
+}
+
 function buildDiscs(
     songs: NeteaseSong[],
     lyricCredits: Map<number, Credits> | undefined,
-    opts: TitleOptions = { alias: false, splitTitle: false },
+    opts: AlbumBuildOptions,
     titleEdits?: ReadonlyMap<number, CreditReviewTitleEdit>
 ): Disc[] {
     const byDisc = new Map<number, NeteaseSong[]>();
@@ -415,7 +423,7 @@ function buildDiscs(
                 .map((song) => {
                     const credits: Credits = {};
                     const artists = (song.ar ?? []).map((a) => a.name).filter(Boolean);
-                    if (artists.length > 0) credits["艺术家"] = artists;
+                    if (opts.artists && artists.length > 0) credits["艺术家"] = artists;
                     Object.assign(credits, lyricCredits?.get(song.id) ?? {});
 
                     const sourceTitle = trackTitleOf(song.name, songAliasName(song), opts);
@@ -425,7 +433,7 @@ function buildDiscs(
                         : sourceTitle;
                     return {
                         ...titleInfo,
-                        ...(song.dt > 0 ? { duration: song.dt / 1000 } : {}),
+                        ...(opts.includeDuration && song.dt > 0 ? { duration: song.dt / 1000 } : {}),
                         credits,
                     };
                 }),

@@ -146,9 +146,9 @@ export class QQMusic implements ImportSource {
     warning = QQ_WARNING;
     options = [
         { id: "trackList", text: "曲目列表", default: true },
-        { id: "credits", text: "制作人员", default: true },
+        { id: "credits", text: "曲目艺术家", default: true },
         { id: "titleIntro", text: "标题与简介", default: true },
-        { id: "splitTitle", text: "曲名/专辑名中英并列时只保留中文（英文写进曲目注释与专辑别名）", default: true },
+        { id: "splitTitle", text: "曲名/专辑名别名放入注释", default: true },
         { id: "lyricCredits", text: "歌词与专辑简介里的制作人员（导入前会逐项要你确认）", default: true },
         { id: "length", text: "播放时长", default: true },
         { id: "releaseDate", text: "发售日期", default: true },
@@ -184,8 +184,8 @@ export class QQMusic implements ImportSource {
      * 专辑本身没取到时不在这里报错（apply 会统一报），直接返回 null。
      */
     async review(opts: { [key: string]: any }): Promise<CreditReviewData | null> {
-        // 不导入制作人员时，歌词与简介里的信息没有落点，别拿确认窗口拦人
-        if (!opts.lyricCredits || !opts.credits || !this.albumInfo) return null;
+        // 歌词与简介职员只由自己的开关控制，不依赖是否导入来源提供的曲目艺术家。
+        if (!opts.lyricCredits || !this.albumInfo) return null;
 
         let data: AlbumData;
         try {
@@ -267,19 +267,25 @@ export class QQMusic implements ImportSource {
 
         const albumName = (data.album.name || data.album.title || "").trim();
         const albumMid = data.album.mid || this.albumValue;
-        const titleOptions: TitleOptions = { alias: !!opts.alias, splitTitle: !!opts.splitTitle };
         const titleEdits = new Map(
             decisions.flatMap((decision) =>
                 decision.titleEdit ? [[decision.songId, decision.titleEdit] as const] : []
             )
         );
-        const discs = buildDiscs(data.songs, lyricCredits, titleOptions, titleEdits);
+        const discs = buildDiscs(data.songs, lyricCredits, titleEdits, {
+            alias: !!opts.alias,
+            splitTitle: !!opts.splitTitle,
+            artists: !!opts.credits,
+            includeDuration: !!opts.length,
+        });
+        const includeCredits = !!opts.credits || !!opts.lyricCredits;
 
-        if (opts.trackList || opts.credits) {
+        if (opts.trackList || includeCredits) {
             const company = data.company.trim();
-            const credits: Credits = opts.credits
-                ? { ...(company ? { 厂牌: [quoteLabel(company)] } : {}), ...albumCredits }
-                : {};
+            const credits: Credits = {
+                ...(opts.credits && company ? { 厂牌: [quoteLabel(company)] } : {}),
+                ...albumCredits,
+            };
             if (discs.length === 0) {
                 editor.pushWarning("这个专辑里没有曲目");
             } else {
@@ -287,7 +293,7 @@ export class QQMusic implements ImportSource {
                 // 按人名反向聚合再排序——窗口里的行序、预览、落盘文本三者才能一致
                 editor.setTrackInfo({ credits, discs }, 'import', {
                     tracks: !!opts.trackList,
-                    credits: !!opts.credits,
+                    credits: includeCredits,
                 });
             }
         }
@@ -496,11 +502,16 @@ function fetchLyric(mid: string): Promise<string> {
     return promise;
 }
 
+interface AlbumBuildOptions extends TitleOptions {
+    artists: boolean;
+    includeDuration: boolean;
+}
+
 function buildDiscs(
     songs: QQSong[],
     lyricCredits: Map<number, Credits>,
-    opts: TitleOptions,
-    titleEdits?: ReadonlyMap<number, CreditReviewTitleEdit>
+    titleEdits: ReadonlyMap<number, CreditReviewTitleEdit> | undefined,
+    opts: AlbumBuildOptions
 ): Disc[] {
     const byDisc = new Map<number, QQSong[]>();
 
@@ -521,7 +532,7 @@ function buildDiscs(
                     const artists = (song.singer ?? [])
                         .map((singer) => singer.name?.trim())
                         .filter((name): name is string => !!name);
-                    if (artists.length > 0) credits["艺术家"] = artists;
+                    if (opts.artists && artists.length > 0) credits["艺术家"] = artists;
                     Object.assign(credits, lyricCredits.get(song.id) ?? {});
 
                     const sourceTitle = trackTitleOf(song.title || song.name, song.subtitle ?? "", opts);
@@ -531,7 +542,7 @@ function buildDiscs(
                         : sourceTitle;
                     return {
                         ...titleInfo,
-                        ...(song.interval > 0 ? { duration: song.interval } : {}),
+                        ...(opts.includeDuration && song.interval > 0 ? { duration: song.interval } : {}),
                         credits,
                     };
                 }),

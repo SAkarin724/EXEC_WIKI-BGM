@@ -56,6 +56,7 @@
 				padding: '0.5rem',
 				position: 'absolute',
 				'z-index': '100',
+				'pointer-events': 'none',
 				'max-width': '30em',
 				'margin-right': '0.5rem',
 				...(options.widthUnbound ? { width: 'max-content' } : {})

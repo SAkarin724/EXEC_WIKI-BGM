@@ -3,6 +3,7 @@ import type {
     CreditLineCandidate,
     CreditReviewData,
     CreditReviewDecision,
+    CreditReviewTitleEdit,
     CreditReviewTrack,
     Credits,
     Disc,
@@ -256,7 +257,8 @@ export class QQMusic implements ImportSource {
         }
 
         const decisions = (opts.creditReview ?? []) as CreditReviewDecision[];
-        const albumCredits = decisions.find((d) => d.songId === ALBUM_SECTION_ID)?.credits ?? {};
+        const albumDecision = decisions.find((d) => d.songId === ALBUM_SECTION_ID);
+        const albumCredits = albumDecision?.credits ?? {};
         const lyricCredits = new Map(
             decisions
                 .filter((d) => d.songId !== ALBUM_SECTION_ID)
@@ -266,7 +268,12 @@ export class QQMusic implements ImportSource {
         const albumName = (data.album.name || data.album.title || "").trim();
         const albumMid = data.album.mid || this.albumValue;
         const titleOptions: TitleOptions = { alias: !!opts.alias, splitTitle: !!opts.splitTitle };
-        const discs = buildDiscs(data.songs, lyricCredits, titleOptions);
+        const titleEdits = new Map(
+            decisions.flatMap((decision) =>
+                decision.titleEdit ? [[decision.songId, decision.titleEdit] as const] : []
+            )
+        );
+        const discs = buildDiscs(data.songs, lyricCredits, titleOptions, titleEdits);
 
         if (opts.trackList || opts.credits) {
             const company = data.company.trim();
@@ -292,17 +299,24 @@ export class QQMusic implements ImportSource {
         }
 
         const albumTitle = opts.splitTitle ? albumBilingual(albumName) : null;
+        const titleEdit = albumDecision?.titleEdit;
 
         if (opts.titleIntro) {
             // 制作人员清单已经进了确认窗口，写简介时只留正文
             const { prose } = splitCreditBlock(data.album.desc ?? "");
-            editor.editTitleIntro(albumTitle?.zh ?? albumName, cleanIntro(prose));
+            const title = titleEdit
+                ? titleEdit.primary.trim() || albumTitle?.zh || albumName
+                : albumTitle?.zh ?? albumName;
+            editor.editTitleIntro(title, cleanIntro(prose));
         }
 
         if (opts.alias) {
+            const editedSubtitle = titleEdit?.secondary.trim() ?? "";
             const aliases = Array.from(new Set([
                 ...albumAliases(data.album),
-                ...(albumTitle ? [albumTitle.en] : []),
+                ...(titleEdit
+                    ? editedSubtitle ? [editedSubtitle] : []
+                    : albumTitle ? [albumTitle.en] : []),
             ]));
             if (aliases.length > 0) {
                 // `|别名={` 是列表字段，每一项写成 `[值]`
@@ -485,7 +499,8 @@ function fetchLyric(mid: string): Promise<string> {
 function buildDiscs(
     songs: QQSong[],
     lyricCredits: Map<number, Credits>,
-    opts: TitleOptions
+    opts: TitleOptions,
+    titleEdits?: ReadonlyMap<number, CreditReviewTitleEdit>
 ): Disc[] {
     const byDisc = new Map<number, QQSong[]>();
 
@@ -509,8 +524,13 @@ function buildDiscs(
                     if (artists.length > 0) credits["艺术家"] = artists;
                     Object.assign(credits, lyricCredits.get(song.id) ?? {});
 
+                    const sourceTitle = trackTitleOf(song.title || song.name, song.subtitle ?? "", opts);
+                    const edit = titleEdits?.get(song.id);
+                    const titleInfo = edit
+                        ? { title: edit.primary.trim() || sourceTitle.title, comment: edit.secondary.trim() }
+                        : sourceTitle;
                     return {
-                        ...trackTitleOf(song.title || song.name, song.subtitle ?? "", opts),
+                        ...titleInfo,
                         ...(song.interval > 0 ? { duration: song.interval } : {}),
                         credits,
                     };

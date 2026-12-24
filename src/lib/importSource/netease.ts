@@ -3,6 +3,7 @@ import type {
     CreditLineCandidate,
     CreditReviewData,
     CreditReviewDecision,
+    CreditReviewTitleEdit,
     CreditReviewTrack,
     Credits,
     Disc,
@@ -203,10 +204,20 @@ export class Netease implements ImportSource {
 
         const decisions = (opts.creditReview ?? []) as CreditReviewDecision[];
         const lyricCredits = new Map(decisions.map((d) => [d.songId, d.credits]));
-        const discs = buildDiscs(data.songs, lyricCredits, {
-            alias: !!opts.alias,
-            splitTitle: !!opts.splitTitle,
-        });
+        const titleEdits = new Map(
+            decisions.flatMap((decision) =>
+                decision.titleEdit ? [[decision.songId, decision.titleEdit] as const] : []
+            )
+        );
+        const discs = buildDiscs(
+            data.songs,
+            lyricCredits,
+            {
+                alias: !!opts.alias,
+                splitTitle: !!opts.splitTitle,
+            },
+            titleEdits
+        );
 
         if (opts.trackList || opts.credits) {
             const company = data.album.company?.trim();
@@ -383,8 +394,9 @@ function albumAliases(album: NeteaseAlbum): string[] {
 
 function buildDiscs(
     songs: NeteaseSong[],
-    lyricCredits?: Map<number, Credits>,
-    opts: TitleOptions = { alias: false, splitTitle: false }
+    lyricCredits: Map<number, Credits> | undefined,
+    opts: TitleOptions = { alias: false, splitTitle: false },
+    titleEdits?: ReadonlyMap<number, CreditReviewTitleEdit>
 ): Disc[] {
     const byDisc = new Map<number, NeteaseSong[]>();
 
@@ -406,8 +418,13 @@ function buildDiscs(
                     if (artists.length > 0) credits["艺术家"] = artists;
                     Object.assign(credits, lyricCredits?.get(song.id) ?? {});
 
+                    const sourceTitle = trackTitleOf(song.name, songAliasName(song), opts);
+                    const edit = titleEdits?.get(song.id);
+                    const titleInfo = edit
+                        ? { title: edit.primary.trim() || sourceTitle.title, comment: edit.secondary.trim() }
+                        : sourceTitle;
                     return {
-                        ...trackTitleOf(song.name, songAliasName(song), opts),
+                        ...titleInfo,
                         ...(song.dt > 0 ? { duration: song.dt / 1000 } : {}),
                         credits,
                     };

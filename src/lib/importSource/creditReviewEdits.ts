@@ -1,150 +1,122 @@
-/** 确认窗口的整行批量修改。只比较当前文本，不推测相近的人名或职位。 */
+/** 确认窗口的全局字面片段查找。只返回拟修改，真实草稿仅在用户执行替换时更新。 */
 
-export interface GlobalEditRow {
-	id: number;
-	text: string;
-	auto: string | null;
-	raw: string | null;
-}
-
-export interface GlobalEditDeletedRow {
-	id: number;
-	text: string;
-	raw: string | null;
-	pos: number;
-}
-
-export interface GlobalEditSection {
+export interface LiteralSourceTrack {
+	key: string | number;
 	title: string;
-	isAlbum?: boolean;
-	rows: GlobalEditRow[];
-	deleted: GlobalEditDeletedRow[];
-}
-
-export interface GlobalReplaceChange {
-	sectionIndex: number;
-	rowId: number;
-	before: string;
-	after: string;
-}
-
-export interface GlobalReplaceDeletedChange {
-	sectionIndex: number;
-	deletedId: number;
-	before: string;
-	after: string;
-}
-
-export interface GlobalReplaceSkip {
-	sectionIndex: number;
-	rowId: number;
 	text: string;
+	isAlbum?: boolean;
 }
 
-export interface GlobalReplacePlan {
+export interface LiteralLineHit {
+	line: number;
+	before: string;
+	after: string;
+	occurrences: number;
+}
+
+export interface LiteralTrackChange {
+	key: string | number;
+	title: string;
+	before: string;
+	after: string;
+	hits: LiteralLineHit[];
+	totalAfter: string;
+}
+
+export interface LiteralReplacePreview {
 	find: string;
 	replace: string;
-	changes: GlobalReplaceChange[];
-	deletedChanges: GlobalReplaceDeletedChange[];
-	skipped: GlobalReplaceSkip[];
-	affectedTracks: string[];
+	caseSensitive: boolean;
+	tracks: LiteralTrackChange[];
+	hitLines: number;
+	hitOccurrences: number;
 }
 
-export interface GlobalReplaceUndo {
-	rows: GlobalReplaceChange[];
-	deleted: GlobalReplaceDeletedChange[];
+function escapeLiteral(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function activeTrackSections(sections: readonly GlobalEditSection[]): [GlobalEditSection, number][] {
-	return sections.flatMap((section, index) => (section.isAlbum ? [] : [[section, index] as [GlobalEditSection, number]]));
+export function replaceLiteralInText(
+	text: string,
+	find: string,
+	replace: string,
+	caseSensitive = false
+): { text: string; hits: LiteralLineHit[] } {
+	if (!find) return { text, hits: [] };
+	const pattern = new RegExp(escapeLiteral(find), caseSensitive ? 'g' : 'gi');
+	const lines = text.split('\n');
+	const hits: LiteralLineHit[] = [];
+	const next = lines.map((before, line) => {
+		let occurrences = 0;
+		const after = before.replace(pattern, () => {
+			occurrences++;
+			return replace;
+		});
+		if (occurrences === 0 || after === before) return before;
+		hits.push({ line, before, after, occurrences });
+		return after;
+	});
+	return { text: occurrencesChanged(next, lines) ? next.join('\n') : text, hits };
 }
 
-function findSourceBaseline(sections: readonly GlobalEditSection[], sourceRowId: number | undefined): string | null {
-	if (sourceRowId === undefined) return null;
-	for (const [section] of activeTrackSections(sections)) {
-		const source = section.rows.find((row) => row.id === sourceRowId);
-		if (source) return source.auto === null ? null : source.auto.trim();
-	}
-	return null;
+function occurrencesChanged(next: string[], lines: string[]): boolean {
+	return next.some((line, i) => line !== lines[i]);
 }
 
-export function previewGlobalReplace(
-	sections: readonly GlobalEditSection[],
-	findText: string,
-	replaceText: string,
-	sourceRowId?: number
-): GlobalReplacePlan {
-	const find = findText.trim();
-	const replace = replaceText.trim();
-	const plan: GlobalReplacePlan = {
+/** 仅拟预览：跳过专辑节，不改传入的草稿。同一行多处命中按一行计。 */
+export function previewLiteralReplace(
+	tracks: readonly LiteralSourceTrack[],
+	find: string,
+	replace: string,
+	caseSensitive = false
+): LiteralReplacePreview {
+	const preview: LiteralReplacePreview = {
 		find,
 		replace,
-		changes: [],
-		deletedChanges: [],
-		skipped: [],
-		affectedTracks: []
+		caseSensitive,
+		tracks: [],
+		hitLines: 0,
+		hitOccurrences: 0
 	};
-	if (!find || !replace || find === replace) return plan;
-
-	const baseline = findSourceBaseline(sections, sourceRowId);
-	const affected = new Set<number>();
-	for (const [section, sectionIndex] of activeTrackSections(sections)) {
-		for (const row of section.rows) {
-			const current = row.text.trim();
-			if (row.auto !== null && current === find) {
-				plan.changes.push({ sectionIndex, rowId: row.id, before: row.text, after: replace });
-				affected.add(sectionIndex);
-				continue;
-			}
-			if (
-				row.auto !== null &&
-				row.id !== sourceRowId &&
-				baseline !== null &&
-				row.auto.trim() === baseline &&
-				current !== replace
-			) {
-				plan.skipped.push({ sectionIndex, rowId: row.id, text: row.text });
-			}
-		}
-		for (const entry of section.deleted) {
-			if (entry.text.trim() === find) {
-				plan.deletedChanges.push({
-					sectionIndex,
-					deletedId: entry.id,
-					before: entry.text,
-					after: replace
-				});
-			}
-		}
+	if (!find) return preview;
+	for (const track of tracks) {
+		if (track.isAlbum) continue;
+		const { text: totalAfter, hits } = replaceLiteralInText(track.text, find, replace, caseSensitive);
+		if (hits.length === 0) continue;
+		preview.tracks.push({
+			key: track.key,
+			title: track.title,
+			before: track.text,
+			after: totalAfter,
+			hits,
+			totalAfter
+		});
+		preview.hitLines += hits.length;
+		preview.hitOccurrences += hits.reduce((sum, hit) => sum + hit.occurrences, 0);
 	}
-	plan.affectedTracks = [...affected].map((index) => sections[index].title);
-	return plan;
+	return preview;
 }
 
-export function applyGlobalReplace(
-	sections: GlobalEditSection[],
-	plan: GlobalReplacePlan
-): GlobalReplaceUndo | null {
-	if (plan.changes.length === 0 && plan.deletedChanges.length === 0) return null;
+export type LiteralReplaceUndo = Map<string | number, { before: string; after: string }>;
 
-	for (const change of plan.changes) {
-		const row = sections[change.sectionIndex]?.rows.find((item) => item.id === change.rowId);
-		if (row && row.text.trim() === plan.find) row.text = change.after;
+/** 只提交指定曲目的拟值；若草稿在预览后被别处改过，不覆盖新内容。 */
+export function applyLiteralReplace(
+	drafts: Map<string | number, string>,
+	plan: Pick<LiteralTrackChange, 'key' | 'before' | 'after'>[],
+	keys?: ReadonlySet<string | number>
+): LiteralReplaceUndo {
+	const undo: LiteralReplaceUndo = new Map();
+	for (const change of plan) {
+		if (keys && !keys.has(change.key)) continue;
+		if (drafts.get(change.key) !== change.before) continue;
+		drafts.set(change.key, change.after);
+		undo.set(change.key, { before: change.before, after: change.after });
 	}
-	for (const change of plan.deletedChanges) {
-		const entry = sections[change.sectionIndex]?.deleted.find((item) => item.id === change.deletedId);
-		if (entry && entry.text.trim() === plan.find) entry.text = change.after;
-	}
-	return { rows: plan.changes.map((change) => ({ ...change })), deleted: plan.deletedChanges.map((change) => ({ ...change })) };
+	return undo;
 }
 
-export function undoGlobalReplace(sections: GlobalEditSection[], undo: GlobalReplaceUndo): void {
-	for (const change of undo.rows) {
-		const row = sections[change.sectionIndex]?.rows.find((item) => item.id === change.rowId);
-		if (row && row.text.trim() === change.after.trim()) row.text = change.before;
-	}
-	for (const change of undo.deleted) {
-		const entry = sections[change.sectionIndex]?.deleted.find((item) => item.id === change.deletedId);
-		if (entry && entry.text.trim() === change.after.trim()) entry.text = change.before;
+export function undoLiteralReplace(drafts: Map<string | number, string>, undo: LiteralReplaceUndo): void {
+	for (const [key, change] of undo) {
+		if (drafts.get(key) === change.after) drafts.set(key, change.before);
 	}
 }

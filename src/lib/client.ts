@@ -31,44 +31,12 @@ export interface SubjectRelaPerson {
 
 const RELEVANT_CAREERS = new Set(['artist', 'illustrator']);
 
-/** 人物没有头像时 bgm 的默认图 */
-const NO_PFP = 'https://lain.bgm.tv/img/no_icon_subject.png';
-
 export async function searchPerson(name: string): Promise<Staff[]> {
     const query = name.trim();
     if (query === '') {
         return [];
     }
-    // BGM API 的人物搜索索引会漏条（例如 31411 河野ひより 根本不在结果里）、结果还按 ID 排序，
-    // 所以改用按相关度排、命中更全的 BGMR；它挂了或者没搜到东西，再退回 BGM API。
-    const bgmrPersons = await searchPersonBGMR(query).catch(() => null);
-    if (bgmrPersons === null || bgmrPersons.length === 0) {
-        return await searchPersonBGMAPI(query).catch(() => []);
-    }
-    // BGMR 不带头像，批量补一次；补不上就用默认图，不影响搜索
-    const pids = bgmrPersons.map((p) => p.id);
-    const namePfpList = await getPersonPfpList(pids).catch(() => null);
-    return bgmrPersons.map((p, i) => ({
-        id: p.id,
-        pfp: namePfpList === null ? NO_PFP : namePfpList[i].pfp,
-        name: p.name,
-        aliases: p.aliases
-    }));
-}
-
-async function searchPersonBGMR(name: string): Promise<{ id: number, name: string, aliases: string[] }[]> {
-    const request = new Request(`${CORS_ENDPOINT}/graphql`, {
-        method: 'POST',
-        mode: 'cors',
-        body: getBGMRGraphQLQuery(name),
-    });
-    const response = await FETCHERS.ChiiAi.dispatch(request);
-    const result = (await response.json()).data.queryCelebritySearch.result;
-    return result.map((r: any) => ({
-        id: parseInt(r.id.slice(7)),
-        name: entityUnescape(r.name),
-        aliases: r.alias.map(entityUnescape),
-    }));
+    return await searchPersonBGMAPI(query).catch(() => []);
 }
 
 async function searchPersonBGMAPI(name: string): Promise<Staff[]> {
@@ -87,19 +55,6 @@ async function searchPersonBGMAPI(name: string): Promise<Staff[]> {
             name: entityUnescape(r.name),
             aliases: aliasBlock ? aliasBlock.map((a: any) => entityUnescape(a.v)) : [],
         };
-    });
-}
-
-async function getPersonPfpList(pids: number[]): Promise<{ name: string, pfp: string }[]> {
-    const request = new Request(`${CORS_ENDPOINT}/json/search-person/bgm_id=${pids.join(',')}`, { method: 'GET', mode: 'cors' });
-    const response = await FETCHERS.BGMRaw.dispatch(request);
-    const result = await response.json();
-    return pids.map((pid: number) => {
-        const person = result[pid];
-        if (person === undefined) {
-            return { name: 'Unknown', pfp: NO_PFP };
-        }
-        return { name: entityUnescape(person.name), pfp: normalizePfpUrl(`https://lain.bgm.tv${person.img}`) };
     });
 }
 
@@ -284,29 +239,6 @@ async function handleEditError(response: Response): Promise<string> {
     return '';
 }
 
-
-function getBGMRGraphQLQuery(q: string): string {
-    return JSON.stringify({
-        "operationName": "CelebritySearch",
-        "variables": {
-            "q": q,
-            "type": "person"
-        },
-        "query": `
-    query CelebritySearch($q: String, $type: String) {
-        queryCelebritySearch(q: $q, type: $type) {
-            result {
-                ... on Celebrity {
-                    id
-                    name
-                    alias
-                }
-            }
-        }
-    }`
-    });
-}
-
 function normalizePfpUrl(url: string): string {
     return url.replace(/\?r=\d+$/, '').replace('/pic/crt/s', '/pic/crt/l');
 }
@@ -371,8 +303,6 @@ class Fetcher {
 }
 
 const FETCHERS = {
-    ChiiAi: new Fetcher(300),
-    BGMRaw: new Fetcher(300),
     BGMAPI: new Fetcher(300),
     BGMPrivateAPI: new Fetcher(300),
     BGMWeb: new Fetcher(500),

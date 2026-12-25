@@ -49,6 +49,12 @@
 	let reviewBusy = $state(false);
 	let reviewError = $state<string | null>(null);
 	let pendingReview: { source: ImportSource; opts: Record<string, any> } | null = null;
+	let importAttempt = 0;
+
+	// 关闭导入窗即作废仍在准备的请求；重新打开后，旧响应不能自行弹出审查窗。
+	$effect(() => {
+		if (!show) importAttempt++;
+	});
 
 	const sourceList: ImportSource[] = [
 		new Bangumi(),
@@ -80,6 +86,7 @@
 	async function performImport() {
 		const source = currentSource!;
 		const opts: Record<string, any> = { ...currentSourceOptions };
+		const attempt = ++importAttempt;
 
 		if (source.review) {
 			let reviewData: CreditReviewData | null = null;
@@ -89,15 +96,19 @@
 				// 确认步骤自己出错不打断导入：apply 会把真正的失败原因抛给用户
 				console.error(e);
 			}
+			if (attempt !== importAttempt || !show) return;
 			if (reviewData) {
 				pendingReview = { source, opts };
 				reviewError = null;
 				reviewing = true;
+				show = false;
+				// 与导入 Dialog 互斥挂载，窗口直接卸载，不在模糊层下淡出。
 				reviewRequest = { data: reviewData };
 				return;
 			}
 		}
 
+		if (attempt !== importAttempt || !show) return;
 		await source.apply(opts, editor);
 	}
 
@@ -129,7 +140,8 @@
 	}
 </script>
 
-<Dialog bind:show class="w-96 min-h-100">
+{#if !reviewRequest}
+	<Dialog bind:show class="w-96 min-h-100">
 	<div class="flex flex-row align-start items-center gap-2">
 		<h2 class="text-bgm-pink">导入</h2>
 		{#if currentSource?.warning}
@@ -187,7 +199,8 @@
 	<div class="absolute inset-0 flex items-end justify-end pointer-events-none">
 		{@render blushSVG()}
 	</div>
-</Dialog>
+	</Dialog>
+{/if}
 
 {#if reviewRequest}
 	<CreditReviewDialog

@@ -506,7 +506,9 @@
 <svelte:window onkeydown={handleShortcut} />
 
 <div class="review-layer">
-	<div class="review-backdrop"></div>
+	<div
+		class="review-backdrop fixed z-2 top-0 left-0 w-full h-full bg-[#DDDDDDAA] pointer-events-auto"
+	></div>
 	<div
 		class="review-window"
 		role="dialog"
@@ -947,14 +949,9 @@
 		pointer-events: none;
 		font-family: 'Microsoft YaHei', sans-serif;
 	}
-	.review-backdrop {
-		position: absolute;
-		inset: 0;
-		background: #f5f0ee;
-		pointer-events: auto;
-	}
 	.review-window {
 		position: relative;
+		z-index: 3;
 		width: min(1500px, calc(100vw - 24px));
 		height: min(1060px, calc(100vh - 16px));
 		max-height: 1060px;
@@ -964,8 +961,6 @@
 		border: 1px solid #d4c7cb;
 		border-radius: 20px;
 		box-shadow: 18px 18px 34px rgba(184, 169, 173, 0.18);
-		/* 默认 100% 即保持原设计在浏览器 80% 缩放时的视觉密度。 */
-		zoom: 0.8;
 		overflow: hidden;
 		pointer-events: auto;
 		color: #302b2e;

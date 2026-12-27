@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         音乐条目显示各曲目参与制作人员信息 ++ 维基端
 // @namespace    org.sakarin.bgm.music.staff.patch
-// @version      0.8.5
+// @version      0.8.6
 // @description  为 Bangumi 音乐条目提供 staff 修复编辑、预览与提交功能
 // @author       GPT / SilenceAkarin
 // @match        https://bgm.tv/*
@@ -718,6 +718,8 @@
             const trackTable = typeof parsed.trackTable === "string" ? parsed.trackTable : "";
             // 站内关联专用数据（人物 + 职位），创建条目时用来写「关联人物」
             const relaTable = typeof parsed.relaTable === "string" ? parsed.relaTable : "";
+            // 站内关联的条目（目标类型 + 关系类别）；只接受数组并先规范化，旧数据缺字段时为空数组
+            const normalizedSubjectRelations = normalizeSubjectRelations(parsed.subjectRelations);
             const cover =
                 typeof parsed.cover === "string" && parsed.cover.startsWith("data:image/")
                     ? parsed.cover
@@ -745,7 +747,18 @@
                     ? parsed.patch_content
                     : null;
 
-            const createFields = { sid, title, trackTable, relaTable, cover, infoBox, description, metaTags };
+            const createFields = {
+                sid,
+                title,
+                trackTable,
+                relaTable,
+                subjectRelations: normalizedSubjectRelations.items,
+                subjectRelationsSkipped: normalizedSubjectRelations.skipped,
+                cover,
+                infoBox,
+                description,
+                metaTags
+            };
 
             if (parsed.patchPolicy === "none") {
                 return {
@@ -874,6 +887,11 @@
             title: String(payload.title || "").trim(),
             trackTable: String(payload.trackTable || ""),
             relaTable: String(payload.relaTable || ""),
+            // 关联条目只留内存、不写跨页暂存；按数组原样带上（不要序列化成字符串）
+            subjectRelations: Array.isArray(payload.subjectRelations)
+                ? payload.subjectRelations.map((item) => ({ ...item }))
+                : [],
+            subjectRelationsSkipped: Math.max(0, Number(payload.subjectRelationsSkipped) || 0),
             cover: String(payload.cover || ""),
             infoBox: String(payload.infoBox || ""),
             description: String(payload.description || ""),
@@ -886,7 +904,7 @@
                 : null
         };
 
-        if (!record.title && !record.trackTable && !record.cover) return;
+        if (!record.title && !record.trackTable && !record.cover && record.subjectRelations.length === 0) return;
 
         // 同一份数据会被反复抓取（input/change/paste/回填轮询），
         // 用签名挡掉重复赋值，避免反复搬运几 MB 的封面 base64。
@@ -898,7 +916,9 @@
             record.infoBox.length,
             record.description.length,
             record.metaTags.length,
-            record.editor.length
+            record.editor.length,
+            JSON.stringify(record.subjectRelations),
+            record.subjectRelationsSkipped
         ].join("\u0001");
 
         if (signature === lastCreateOneshotSignature) return;
@@ -6812,6 +6832,637 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         return relations.length;
     }
 
+    /* ------------------------------------------------------------------
+     * 关联条目（站内关联：书 / 动画 / 音乐 / 游戏 / 三次元）
+     * 数据取自工具导出的 subjectRelations 数组，每项形如：
+     *   { id: 123, type: 3, relationType: 3001, relationName: "原声集 / OST" }
+     * type 是目标条目自己的类型，所以不同 type 要分别提交到
+     * /subject/{当前条目id}/add_related/subject/{book|anime|music|game|real}。
+     * ------------------------------------------------------------------ */
+    const SUBJECT_RELATION_TYPE_PATHS = {
+        1: "book",
+        2: "anime",
+        3: "music",
+        4: "game",
+        6: "real"
+    };
+    // 音乐目标条目可提交的关系类别（与原网页面的 option value 一致）
+    const MUSIC_SUBJECT_RELATION_TYPE_CODES = new Set([3001, 3002, 3003, 3004, 3005, 3006, 3007, 3099]);
+    // 模板行里可能用来放「目标条目 id」的字段名（比较前会去掉大小写和非字母数字）
+    const SUBJECT_RELATION_TARGET_FIELD_PRIORITY = [
+        "relatedsubjectid",
+        "relatesubjectid",
+        "targetsubjectid",
+        "targetid",
+        "relatedid",
+        "subjid",
+        "subjectid",
+        "subject",
+        "relatedsubject",
+        "relatesubject"
+    ];
+
+    function toPositiveIntegerOrNaN(value) {
+        if (typeof value === "number") return value;
+        if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number(value.trim());
+        return NaN;
+    }
+
+    // 规范化工具导出的关联条目：只认数组；非法项与重复项跳过并计数。
+    function normalizeSubjectRelations(raw) {
+        if (!Array.isArray(raw)) return { items: [], skipped: 0, duplicates: 0 };
+
+        const items = [];
+        const seen = new Set();
+        let skipped = 0;
+        let duplicates = 0;
+
+        for (const entry of raw) {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+                skipped++;
+                continue;
+            }
+
+            const id = toPositiveIntegerOrNaN(entry.id);
+            const type = toPositiveIntegerOrNaN(entry.type);
+            if (!Number.isInteger(id) || id <= 0 || !SUBJECT_RELATION_TYPE_PATHS[type]) {
+                skipped++;
+                continue;
+            }
+
+            const key = type + "\u0001" + id;
+            if (seen.has(key)) {
+                duplicates++;
+                continue;
+            }
+            seen.add(key);
+
+            const item = { id, type };
+
+            // 音乐目标类型才有已知的关系类别码；其余类型交给页面选项按名称解析
+            if (type === 3) {
+                const relationType = toPositiveIntegerOrNaN(entry.relationType);
+                if (MUSIC_SUBJECT_RELATION_TYPE_CODES.has(relationType)) item.relationType = relationType;
+            }
+
+            const relationName = typeof entry.relationName === "string" ? entry.relationName.trim() : "";
+            if (relationName) item.relationName = relationName;
+
+            items.push(item);
+        }
+
+        return { items, skipped, duplicates };
+    }
+
+    function normalizeSubjectRelationFieldName(field) {
+        return String(field || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    }
+
+    function isSubjectRelationTypeField(field) {
+        return normalizeSubjectRelationFieldName(field) === "relationtype";
+    }
+
+    function pickSubjectRelationTargetField(fields) {
+        for (const candidate of SUBJECT_RELATION_TARGET_FIELD_PRIORITY) {
+            const hit = fields.find((entry) => normalizeSubjectRelationFieldName(entry.field) === candidate);
+            if (hit) return hit.field;
+        }
+        return "";
+    }
+
+    // relationType 是首选，但必须真的存在于当前页面的 options 里；否则按名称、再按“其他”兜底，绝不默认第一项。
+    function resolveSubjectRelationType(item, options) {
+        const list = Array.isArray(options) ? options : [];
+        if (!item || !list.length) return "";
+
+        if (item.type === 3) {
+            const wanted = toPositiveIntegerOrNaN(item.relationType);
+            if (MUSIC_SUBJECT_RELATION_TYPE_CODES.has(wanted)) {
+                const byCode = list.find((option) => String(option.value) === String(wanted));
+                if (byCode) return String(byCode.value);
+            }
+        }
+
+        const normalizeText = (value) =>
+            String(value || "")
+                .replace(/\s+/g, "")
+                .replace(/／/g, "/")
+                .toLowerCase();
+        const wantedName = normalizeText(item.relationName);
+
+        if (wantedName) {
+            // 1) 整个文本或斜杠分隔的任一部分完全相等
+            for (const option of list) {
+                const label = normalizeText(option.label);
+                if (!label) continue;
+                if (label === wantedName) return String(option.value);
+                if (label.split(/[\/／]/).some((part) => part && part === wantedName)) {
+                    return String(option.value);
+                }
+            }
+            // 2) 中英文名称互相包含（页面文本可能带空格、斜杠或补充说明）
+            for (const option of list) {
+                const label = normalizeText(option.label);
+                if (!label) continue;
+                if (label.includes(wantedName) || wantedName.includes(label)) {
+                    return String(option.value);
+                }
+            }
+        }
+
+        // 3) “其他 / Other”兜底
+        const other = list.find((option) => {
+            const label = normalizeText(option.label);
+            return label.includes("其他") || label.includes("other");
+        });
+        if (other) return String(other.value);
+
+        return "";
+    }
+    function parseSubjectRelationInfoArrName(name) {
+        const matched = String(name || "").match(/^infoArr\[([^\]]*)\]\[([^\]]+)\]$/);
+        if (!matched) return null;
+        return { token: matched[1], field: matched[2] };
+    }
+
+    function isSubjectRelationIndexToken(token) {
+        return /^\d+$/.test(String(token));
+    }
+
+    // 把作用域内所有 infoArr 控件按行索引分组；<template> 里的控件不在普通遍历里，额外收一次。
+    function collectSubjectRelationFieldGroups(root) {
+        const groups = new Map();
+        if (!root || typeof root.querySelectorAll !== "function") return groups;
+
+        const add = (el) => {
+            if (!el || typeof el.getAttribute !== "function") return;
+            const tag = String(el.tagName || "").toUpperCase();
+            if (!["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
+            const parsed = parseSubjectRelationInfoArrName(el.getAttribute("name"));
+            if (!parsed) return;
+            if (!groups.has(parsed.token)) groups.set(parsed.token, []);
+            groups.get(parsed.token).push({ el, field: parsed.field });
+        };
+
+        for (const el of Array.from(root.querySelectorAll("[name]"))) add(el);
+        for (const tpl of Array.from(root.querySelectorAll("template"))) {
+            if (!tpl || !tpl.content) continue;
+            for (const el of Array.from(tpl.content.querySelectorAll("[name]"))) add(el);
+        }
+
+        return groups;
+    }
+
+    function getSubjectRelationControlValue(el) {
+        if (!el) return "";
+        const tag = String(el.tagName || "").toUpperCase();
+        if (tag === "SELECT") {
+            const opts = Array.from(el.options || el.querySelectorAll("option"));
+            const selected = opts.find((option) => option.selected || option.hasAttribute("selected")) || opts[0];
+            return selected ? String(selected.value ?? selected.getAttribute("value") ?? "") : "";
+        }
+        if (tag === "TEXTAREA") return String(el.value ?? el.textContent ?? "");
+        return String(el.value ?? el.getAttribute("value") ?? "");
+    }
+
+    function readSubjectRelationOptions(select) {
+        if (!select) return [];
+        const options = Array.from(select.querySelectorAll("option"));
+        return options
+            .map((option) => ({
+                value: String(option.getAttribute("value") ?? option.value ?? "").trim(),
+                label: String(option.textContent || "").replace(/\s+/g, " ").trim()
+            }))
+            .filter((option) => option.value !== "");
+    }
+
+    // 收集「目标条目 id + 关系类别」对；同时尝试 infoArr 已有行与 #crtRelateSubjects 列表。
+    function collectSubjectRelationState(root, targetField = "") {
+        const pairs = new Set();
+        let structured = false;
+        if (!root || typeof root.querySelectorAll !== "function") return { pairs, structured };
+
+        const extract = (fields, preferredField) => {
+            const fieldName =
+                preferredField && fields.some((entry) => entry.field === preferredField)
+                    ? preferredField
+                    : pickSubjectRelationTargetField(fields);
+            if (!fieldName) return "";
+
+            let id = "";
+            let relationType = "";
+            for (const entry of fields) {
+                const { el, field } = entry;
+                const tag = String(el.tagName || "").toUpperCase();
+                if (!["INPUT", "SELECT", "TEXTAREA"].includes(tag)) continue;
+                if (field === fieldName && !id) id = getSubjectRelationControlValue(el).trim();
+                if (isSubjectRelationTypeField(field) && tag === "SELECT" && !relationType) {
+                    relationType = getSubjectRelationControlValue(el).trim();
+                }
+            }
+            return id && relationType ? id + "\u0001" + relationType : "";
+        };
+
+        // 1) 全文档里形如 infoArr[0][...] 的已有行
+        const groups = collectSubjectRelationFieldGroups(root);
+        for (const [token, fields] of groups) {
+            if (!isSubjectRelationIndexToken(token)) continue;
+            const pair = extract(fields, targetField);
+            if (pair) {
+                pairs.add(pair);
+                structured = true;
+            }
+        }
+
+        // 2) #crtRelateSubjects 里的列表项：字段名可能不带 infoArr 前缀，按控件名后缀识别
+        const list = root.querySelector("#crtRelateSubjects");
+        if (list) {
+            const items = Array.from(list.querySelectorAll(":scope > li"));
+            for (const li of items) {
+                const fields = [];
+                for (const el of Array.from(li.querySelectorAll("[name]"))) {
+                    const tag = String(el.tagName || "").toUpperCase();
+                    if (!["INPUT", "SELECT", "TEXTAREA"].includes(tag)) continue;
+                    const rawName = String(el.getAttribute("name") || "");
+                    const parsed = parseSubjectRelationInfoArrName(rawName);
+                    fields.push({ el, field: parsed ? parsed.field : rawName });
+                }
+                const pair = extract(fields, targetField);
+                if (pair) {
+                    pairs.add(pair);
+                    structured = true;
+                }
+            }
+            // 列表存在但没有子项：可以确认“当前没有关系”，属于可核对的结构
+            if (!items.length && !structured) structured = true;
+        }
+
+        return { pairs, structured };
+    }
+
+    // 找新增行要复制的模板：优先占位模板（如 n0），其次索引最大的已有行。
+    // 目标条目 ID 字段只从实际控件名里取；模板和已有行都给不出候选时明确报错，不猜。
+    function findSubjectRelationFormStructure(form, doc) {
+        const formGroups = collectSubjectRelationFieldGroups(form);
+        const docGroups = collectSubjectRelationFieldGroups(doc);
+        const numericTokens = Array.from(formGroups.keys())
+            .filter(isSubjectRelationIndexToken)
+            .sort((a, b) => Number(a) - Number(b));
+        const maxIndex = numericTokens.length ? Number(numericTokens[numericTokens.length - 1]) : -1;
+
+        const candidates = [];
+        const seenTokens = new Set();
+        const addCandidate = (token, fields, source) => {
+            if (!fields || !fields.length || seenTokens.has(token)) return;
+            seenTokens.add(token);
+            candidates.push({ token, fields, source });
+        };
+
+        const placeholderTokens = [];
+        for (const token of [...formGroups.keys(), ...docGroups.keys()]) {
+            if (isSubjectRelationIndexToken(token) || placeholderTokens.includes(token)) continue;
+            placeholderTokens.push(token);
+        }
+        placeholderTokens.sort((a, b) => (a === "n0" ? -1 : 0) - (b === "n0" ? -1 : 0));
+        for (const token of placeholderTokens) {
+            addCandidate(token, formGroups.get(token) || docGroups.get(token), "template");
+        }
+        for (const token of numericTokens.slice().reverse()) {
+            addCandidate(token, formGroups.get(token), "existing");
+        }
+
+        const withTypeSelect = candidates.filter((cand) =>
+            cand.fields.some(
+                (entry) => String(entry.el.tagName).toUpperCase() === "SELECT" && isSubjectRelationTypeField(entry.field)
+            )
+        );
+        if (!withTypeSelect.length) {
+            throw new Error("关联条目页没有找到关系类别选择框（relation_type），无法新增关联");
+        }
+
+        const chosen = withTypeSelect.find((cand) => pickSubjectRelationTargetField(cand.fields));
+        if (!chosen) {
+            const fields = withTypeSelect[0].fields.map((entry) => entry.field);
+            throw new Error(
+                "关联条目页无法确定目标条目字段（模板字段：" + (Array.from(new Set(fields)).join("、") || "无") + "）"
+            );
+        }
+
+        return {
+            templateFields: chosen.fields,
+            targetField: pickSubjectRelationTargetField(chosen.fields),
+            maxIndex,
+            groups: formGroups
+        };
+    }
+
+    // 按原控件类型把一个成功控件写进 FormData；forcedName 用来把模板字段换成新行索引。
+    function appendSubjectRelationControlValue(fd, el, forcedName) {
+        const name = forcedName || String(el.getAttribute("name") || "");
+        if (!name || el.disabled) return;
+        const tag = String(el.tagName || "").toUpperCase();
+
+        if (tag === "SELECT") {
+            const options = Array.from(el.querySelectorAll("option"));
+            const selected = options.filter((option) => option.selected || option.hasAttribute("selected"));
+            const picked = selected.length ? selected : el.multiple ? [] : options.slice(0, 1);
+            for (const option of picked) {
+                fd.append(name, String(option.getAttribute("value") ?? option.value ?? ""));
+            }
+            return;
+        }
+
+        if (tag === "TEXTAREA") {
+            fd.append(name, String(el.value ?? el.textContent ?? ""));
+            return;
+        }
+
+        if (tag === "INPUT") {
+            const type = String(el.getAttribute("type") || "text").toLowerCase();
+            if (["submit", "button", "reset", "image", "file"].includes(type)) return;
+            if ((type === "checkbox" || type === "radio") && !(el.hasAttribute("checked") || el.checked)) return;
+            fd.append(name, String(el.getAttribute("value") ?? el.value ?? ""));
+        }
+    }
+
+    // 按模板行生成一个新索引的完整行，只覆盖目标条目 id 与 relation_type。
+    function appendSubjectRelationRow(fd, templateFields, rowIndex, subjectId, relationType, targetField) {
+        for (const entry of templateFields) {
+            const el = entry.el;
+            const field = entry.field;
+            const name = "infoArr[" + rowIndex + "][" + field + "]";
+            const tag = String(el.tagName || "").toUpperCase();
+
+            if (field === targetField) {
+                if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+                    fd.append(name, String(subjectId));
+                }
+                continue;
+            }
+
+            if (isSubjectRelationTypeField(field) && tag === "SELECT") {
+                fd.append(name, String(relationType));
+                continue;
+            }
+
+            appendSubjectRelationControlValue(fd, el, name);
+        }
+    }
+    function describeSubjectRelationItem(item) {
+        return "#" + item.id + (item.relationName ? "（" + item.relationName + "）" : "");
+    }
+
+    async function addSubjectRelationsForType(subjectId, targetType, relations, options = {}) {
+        const path = SUBJECT_RELATION_TYPE_PATHS[targetType];
+        if (!path) throw new Error("不支持的关联条目类型：" + targetType);
+
+        const pageUrl = "/subject/" + subjectId + "/add_related/subject/" + path;
+
+        const pageRes = await fetch(pageUrl, {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store"
+        });
+        const pageHtml = await pageRes.text();
+        const pageDoc = new DOMParser().parseFromString(pageHtml, "text/html");
+        const hasForm = Boolean(pageDoc.querySelector('form[name="add_related"]'));
+        // bgm 未登录/无权的提示页可能是 200：先按提示文案识别，没有表单时再把普通“登录”字样算进来
+        const looksLikeLoginOrForbidden =
+            /当前操作需要您|请先登录|需要登录|登录后(?:才能|再)|没有权限|权限不足|无权/.test(pageHtml) ||
+            (!hasForm && /登录/.test(pageHtml));
+
+        if (!pageRes.ok) {
+            if (looksLikeLoginOrForbidden) {
+                throw new Error("需要登录/无权：关联条目页（" + path + "）要求登录或没有编辑权限");
+            }
+            throw new Error("关联条目页（" + path + "）HTTP " + pageRes.status);
+        }
+        if (looksLikeLoginOrForbidden) {
+            throw new Error("需要登录/无权：关联条目页（" + path + "）要求登录或没有编辑权限");
+        }
+
+        const form = pageDoc.querySelector('form[name="add_related"]');
+        if (!form) throw new Error("关联条目页（" + path + "）没有找到表单（可能没有权限）");
+
+        const formhash = String(form.querySelector('input[name="formhash"]')?.value || "").trim();
+        if (!formhash) throw new Error("关联条目页（" + path + "）缺少 formhash");
+
+        const structure = findSubjectRelationFormStructure(form, pageDoc);
+        const templateFields = structure.templateFields;
+        const targetField = structure.targetField;
+        const maxIndex = structure.maxIndex;
+
+        const templateSelectEntry = templateFields.find(
+            (entry) => String(entry.el.tagName).toUpperCase() === "SELECT" && isSubjectRelationTypeField(entry.field)
+        );
+        let optionsList = readSubjectRelationOptions(templateSelectEntry?.el);
+        if (!optionsList.length) {
+            // 模板 select 没带 option 时，用页面里其他同类 select 的选项
+            for (const select of Array.from(pageDoc.querySelectorAll('select[name$="[relation_type]"]'))) {
+                const found = readSubjectRelationOptions(select);
+                if (found.length) {
+                    optionsList = found;
+                    break;
+                }
+            }
+        }
+        if (!optionsList.length) throw new Error("关联条目页（" + path + "）的关系类别选择框没有可用选项");
+
+        const existingState = collectSubjectRelationState(pageDoc, targetField);
+        const pending = [];
+        const toSubmit = [];
+        let skippedExisting = 0;
+
+        for (const item of relations) {
+            const relationType = resolveSubjectRelationType(item, optionsList);
+            if (!relationType) {
+                pending.push({
+                    id: item.id,
+                    type: item.type,
+                    relationType: item.relationType,
+                    relationName: item.relationName || "",
+                    reason: "页面没有可用的关系类别"
+                });
+                continue;
+            }
+            const pair = item.id + "\u0001" + relationType;
+            if (existingState.pairs.has(pair)) {
+                skippedExisting++;
+                continue;
+            }
+            toSubmit.push({ item, relationType });
+        }
+
+        const result = {
+            requested: relations.length,
+            submitted: 0,
+            skippedExisting,
+            pending,
+            verified: false,
+            uncertain: false
+        };
+        if (!toSubmit.length) return result;
+
+        // 保留已有行和隐藏字段（formhash/editSummary 等）的全部成功控件；占位模板行不随基础表单提交
+        const fd = new FormData();
+        for (const el of Array.from(form.querySelectorAll("input, select, textarea, button"))) {
+            const name = String(el.getAttribute("name") || "");
+            if (!name) continue;
+            const parsedName = parseSubjectRelationInfoArrName(name);
+            if (parsedName && !isSubjectRelationIndexToken(parsedName.token)) continue;
+            appendSubjectRelationControlValue(fd, el, name);
+        }
+        fd.set("formhash", formhash);
+        fd.set("editSummary", options.editSummary || "创建条目并补全");
+
+        // 页面若靠提交按钮的 name/value 判断保存，原样带上
+        const submitter = form.querySelector(
+            'input[type="submit"][name], button[type="submit"][name], input[name="submit"], button[name="submit"]'
+        );
+        if (submitter) {
+            const submitterName = String(submitter.getAttribute("name") || "");
+            const submitterValue = submitter.getAttribute("value") ?? String(submitter.textContent || "").trim();
+            if (submitterName) fd.set(submitterName, String(submitterValue));
+        }
+
+        let nextIndex = maxIndex + 1;
+        for (const entry of toSubmit) {
+            appendSubjectRelationRow(fd, templateFields, nextIndex, entry.item.id, entry.relationType, targetField);
+            nextIndex++;
+        }
+
+        const saved = await fetch(pageUrl, {
+            method: "POST",
+            body: fd,
+            credentials: "same-origin"
+        });
+        if (!saved.ok) throw new Error("关联条目提交（" + path + "）HTTP " + saved.status);
+
+        const savedHtml = await saved.text();
+        let verifyDoc = new DOMParser().parseFromString(savedHtml, "text/html");
+        const finalUrl = String(saved.url || "");
+        const expectedPairs = toSubmit.map((entry) => entry.item.id + "\u0001" + entry.relationType);
+        const onRelationPage = !finalUrl || finalUrl.includes("/subject/" + subjectId + "/add_related");
+
+        let verifyState = collectSubjectRelationState(verifyDoc, targetField);
+        if (!onRelationPage) {
+            // 保存后跳去了别的页面：再 GET 一次关联页，用实际渲染结果核对新增关系
+            try {
+                const checkRes = await fetch(pageUrl, {
+                    method: "GET",
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+                if (checkRes.ok) {
+                    const checkHtml = await checkRes.text();
+                    const checkDoc = new DOMParser().parseFromString(checkHtml, "text/html");
+                    const checkState = collectSubjectRelationState(checkDoc, targetField);
+                    if (checkState.structured || checkState.pairs.size) {
+                        verifyDoc = checkDoc;
+                        verifyState = checkState;
+                    }
+                }
+            } catch (err) {
+                console.warn("[staff-patch] subject relation verification GET failed:", err);
+            }
+        }
+
+        result.submitted = toSubmit.length;
+
+        if (verifyState.structured) {
+            const missing = expectedPairs.filter((pair) => !verifyState.pairs.has(pair));
+            if (missing.length) {
+                const missingItems = toSubmit.filter((entry) =>
+                    missing.includes(entry.item.id + "\u0001" + entry.relationType)
+                );
+                throw new Error(
+                    "提交后未在关联页看到 " +
+                        missing.length +
+                        " 条关联条目（" +
+                        missingItems
+                            .slice(0, 3)
+                            .map((entry) => describeSubjectRelationItem(entry.item))
+                            .join("、") +
+                        "），可能未保存成功"
+                );
+            }
+            result.verified = true;
+        } else {
+            // 页面结构变了、找不到可核对的行：像人物逻辑一样明确告警，不静默当成成功
+            result.uncertain = true;
+            console.warn(
+                "[staff-patch] subject relation page has no recognizable #crtRelateSubjects or infoArr rows to verify; result uncertain"
+            );
+        }
+
+        console.log(
+            "[staff-patch] related subjects submitted:",
+            targetType,
+            toSubmit.length,
+            "条；已存在跳过:",
+            skippedExisting,
+            "；verified:",
+            result.verified
+        );
+
+        return result;
+    }
+
+    async function addSubjectRelations(subjectId, relations, options = {}) {
+        const normalized = normalizeSubjectRelations(relations);
+        const result = {
+            requested: normalized.items.length,
+            submitted: 0,
+            skippedExisting: 0,
+            skippedInvalid: normalized.skipped,
+            pending: [],
+            verified: false,
+            uncertain: false
+        };
+        if (!normalized.items.length) return result;
+
+        const byType = new Map();
+        for (const item of normalized.items) {
+            if (!byType.has(item.type)) byType.set(item.type, []);
+            byType.get(item.type).push(item);
+        }
+
+        const failures = [];
+        for (const [targetType, items] of byType) {
+            try {
+                const part = await addSubjectRelationsForType(subjectId, targetType, items, options);
+                result.submitted += part.submitted;
+                result.skippedExisting += part.skippedExisting;
+                result.pending.push(...part.pending);
+                if (part.uncertain) result.uncertain = true;
+                if (part.submitted > 0 && !part.verified) result.uncertain = true;
+            } catch (err) {
+                // 某一种目标类型失败不挡住其他类型；全部跑完后统一抛出汇总错误，由创建流程记成待处理
+                failures.push({ type: targetType, message: err?.message || String(err) });
+            }
+        }
+
+        result.verified =
+            !result.uncertain &&
+            result.submitted > 0 &&
+            result.pending.length === 0 &&
+            failures.length === 0;
+
+        if (failures.length) {
+            const detail = failures.map((failure) => "关联条目（" + failure.type + "）：" + failure.message).join("；");
+            const extra = [];
+            if (result.submitted > 0) {
+                extra.push(result.uncertain ? "已提交 " + result.submitted + " 条但无法核对" : "已保存 " + result.submitted + " 条");
+            }
+            if (result.pending.length > 0) extra.push(result.pending.length + " 条待处理");
+            const error = new Error(detail + (extra.length ? "（" + extra.join("，") + "）" : ""));
+            error.subjectRelationProgress = { ...result, pending: result.pending.slice() };
+            throw error;
+        }
+
+        return result;
+    }
+
     // 取当前要用于创建的数据：以内存里那份为准（剪贴板读取、任意位置粘贴、接收器抓取
     // 都会更新它，所以它总是最新的）；「咏唱」输入框只作兜底——那里可能还留着
     // 上一个条目的旧 JSON，优先读它会把旧数据当成新数据提交。
@@ -6825,7 +7476,14 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
             if (!value.trim()) continue;
 
             const payload = parsePatchPayloadFromReceiverValue(value);
-            if (payload && (payload.title || payload.trackTable || payload.relaTable || payload.cover)) {
+            if (
+                payload &&
+                (payload.title ||
+                    payload.trackTable ||
+                    payload.relaTable ||
+                    payload.cover ||
+                    (Array.isArray(payload.subjectRelations) && payload.subjectRelations.length))
+            ) {
                 return payload;
             }
         }
@@ -6835,7 +7493,14 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
 
     function resolveCreateOneshotPayload() {
         const stored = getCreateOneshotPayload();
-        if (stored && (stored.title || stored.trackTable || stored.relaTable || stored.cover)) {
+        if (
+            stored &&
+            (stored.title ||
+                stored.trackTable ||
+                stored.relaTable ||
+                stored.cover ||
+                (Array.isArray(stored.subjectRelations) && stored.subjectRelations.length))
+        ) {
             return stored;
         }
 
@@ -7072,12 +7737,95 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
                 }
             }
 
+            // 7.5) 关联条目（站内关联）：既有步骤跑完后再追加。
+            //      主条目此时已经创建成功；无论关联步骤发生什么都不能向外抛异常，
+            //      否则外层 catch 会把整次创建显示成失败，诱导用户重试并产生重复条目。
+            let subjectRelationsUnfinished = false;
+            const normalizedSubjectRelations = normalizeSubjectRelations(payload.subjectRelations);
+            const skippedSubjectRelationCount = Math.max(
+                Number(payload.subjectRelationsSkipped) || 0,
+                normalizedSubjectRelations.skipped
+            );
+            if (skippedSubjectRelationCount > 0) {
+                log.push("关联条目数据跳过 " + skippedSubjectRelationCount + " 条非法项");
+            }
+
+            if (normalizedSubjectRelations.items.length) {
+                setCreateStatus(
+                    escapeHtml(log.join("；")) +
+                        "；正在添加关联条目（" +
+                        normalizedSubjectRelations.items.length +
+                        " 条）…"
+                );
+
+                try {
+                    const relationResult = await addSubjectRelations(subjectId, normalizedSubjectRelations.items);
+                    const detailParts = [];
+
+                    if (relationResult.submitted > 0 && !relationResult.uncertain) {
+                        detailParts.push("已保存 " + relationResult.submitted + " 条");
+                    }
+                    if (relationResult.pending.length > 0) {
+                        const pendingNames = relationResult.pending
+                            .slice(0, 3)
+                            .map((item) => describeSubjectRelationItem(item))
+                            .join("、");
+                        detailParts.push(
+                            relationResult.pending.length +
+                                " 条待处理（" +
+                                pendingNames +
+                                (relationResult.pending.length > 3 ? " 等" : "") +
+                                "）"
+                        );
+                    }
+                    if (relationResult.uncertain) {
+                        detailParts.push(
+                            "已提交 " +
+                                relationResult.submitted +
+                                " 条但保存结果无法核对（状态不确定，请人工确认）"
+                        );
+                    }
+
+                    if (relationResult.pending.length || relationResult.uncertain) {
+                        subjectRelationsUnfinished = true;
+                        log.push(
+                            "主条目已创建（新 ID #" +
+                                subjectId +
+                                "），关联条目未完成/待处理：" +
+                                detailParts.join("，")
+                        );
+                    } else if (relationResult.submitted === 0 && relationResult.skippedExisting > 0) {
+                        log.push("关联条目 " + relationResult.skippedExisting + " 条均已存在，已跳过");
+                    } else {
+                        log.push(
+                            "关联条目 " +
+                                relationResult.submitted +
+                                " 条已保存" +
+                                (relationResult.skippedExisting
+                                    ? "（另有 " + relationResult.skippedExisting + " 条已存在，已跳过）"
+                                    : "")
+                        );
+                    }
+                } catch (err) {
+                    subjectRelationsUnfinished = true;
+                    console.warn("[staff-patch] create-complete subject relations failed:", err);
+                    log.push(
+                        "主条目已创建（新 ID #" +
+                            subjectId +
+                            "），关联条目未完成/待处理（" +
+                            (err?.message || String(err)) +
+                            "）"
+                    );
+                }
+            }
+
             // 8) 消费掉一次性数据
             // PENDING_CREATE_EXPORT 保留：交给新条目页的自动 patch 流程（写完即被消费清除）
             clearCreateOneshotPayload();
 
             setCreateStatus(`${escapeHtml(log.join("；"))}；即将跳转到新条目…`);
-            setTimeout(() => location.assign(`/subject/${subjectId}`), 900);
+            // 关联条目未完成/不确定时多停留一会儿，保证能看到提示；其他失败步骤维持原有节奏
+            setTimeout(() => location.assign(`/subject/${subjectId}`), subjectRelationsUnfinished ? 4000 : 900);
         } finally {
             button.dataset.staffCreateBusy = "";
             button.disabled = false;

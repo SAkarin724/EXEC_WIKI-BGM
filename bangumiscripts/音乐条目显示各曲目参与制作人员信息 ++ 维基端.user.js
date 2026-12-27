@@ -2917,6 +2917,27 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
       color: #e07f88 !important;
     }
 
+    /* 标题旁的 EXEC 跳转入口：平时只是次要文字，悬停或键盘聚焦才显框；透明边框预留位置，避免出现时抖动 */
+    #exec-wiki-subject-jump {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 2px 6px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.5;
+      text-decoration: none;
+      vertical-align: middle;
+      white-space: nowrap;
+      background: transparent;
+    }
+
+    #exec-wiki-subject-jump:hover,
+    #exec-wiki-subject-jump:focus-visible {
+      border-color: currentColor;
+    }
+
     /* 底子直接吃 bgm 自带的按钮规则（button.inputBtn：主色底、白字、50px 圆角、
        14px 字号、6px 18px 内边距），这里只补字体继承、间距与高度对齐。 */
     /* <button> 默认不继承页面字体（UA 给的是 Arial），字号虽然一样但行盒不同，
@@ -5518,20 +5539,6 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         a.href = buildExecWikiSubjectUrl(subjectId);
         a.textContent = "跳转到EXEC_WIKI-BGM/";
         a.title = "在 EXEC_WIKI-BGM 中导入此条目";
-        a.style.cssText = [
-            "display:inline-block",
-            "margin-left:2px",
-            "padding:2px 6px",
-            "border:1px solid currentColor",
-            "border-radius:4px",
-            "font-size:12px",
-            "font-weight:400",
-            "line-height:1.5",
-            "text-decoration:none",
-            "vertical-align:middle",
-            "white-space:nowrap",
-            "background:transparent"
-        ].join(";");
 
         // 紧跟标题节点插入，中间不留下会让间距变大的空白文本节点。
         titleAnchor.insertAdjacentElement("afterend", a);

@@ -1,6 +1,7 @@
 import type { ImportSource, AutoEditor } from "./common";
 import { DefaultDict, discSecondsOf, applyDurationField } from "./common";
-import { getSubjectInfo, getSubjectEpInfo, getSubjectRelaPerson, type SubjectInfo, type SubjectRelaPerson } from "$lib/client";
+import { getSubjectInfo, getSubjectEpInfo, getSubjectRelaPerson, getSubjectRelations, type SubjectInfo, type SubjectRelaPerson } from "$lib/client";
+import type { RelatedSubjectItem } from "$lib/subjectRelationTypes";
 import { assembleRelease } from "$lib/bangumiUtils";
 import { fetchStaffPatch, applyStaffPatchToRelease } from "./staffPatch";
 
@@ -12,6 +13,7 @@ export type PreparedBangumiImport =
         subjectInfo: SubjectInfo;
         trackInfo: ReturnType<typeof assembleRelease> | null;
         relaIds: number[];
+        subjectRelations: RelatedSubjectItem[];
     };
 
 function optionEnabled(value: unknown, defaultValue = true): boolean {
@@ -69,7 +71,9 @@ export class Bangumi implements ImportSource {
         const patchPromise = wantsTrackInfo && optionEnabled(opts.patch)
             ? fetchStaffPatch(this.sid)
             : Promise.resolve(null);
-        const [eps, relaRaw, patch] = await Promise.all([epPromise, relaPromise, patchPromise]);
+        // 关联条目不受人物/曲目选项影响；只读取，提交前不碰编辑区。
+        const subjectRelationsPromise = getSubjectRelations(this.sid);
+        const [eps, relaRaw, patch, subjectRelations] = await Promise.all([epPromise, relaPromise, patchPromise, subjectRelationsPromise]);
 
         let trackInfo: ReturnType<typeof assembleRelease> | null = null;
         if (wantsTrackInfo) {
@@ -116,6 +120,7 @@ export class Bangumi implements ImportSource {
             subjectInfo,
             trackInfo,
             relaIds,
+            subjectRelations,
         };
     }
 
@@ -131,6 +136,8 @@ export class Bangumi implements ImportSource {
         // 先上锁，保证下面的曲目解析/时长同步不会在 Infobox 写入前改动旧内容。
         editor.setInfoBoxCreditsLocked(optionEnabled(opts.infoBoxCreditsLocked));
         editor.setSID(prepared.sid);
+        // 整个替换：新草稿只带本次读取到的关联，不与旧的一次性关联混合。
+        editor.setSubjectRelations(prepared.subjectRelations);
 
         if (optionEnabled(opts.titleIntro)) {
             editor.editTitleIntro(name, summary);

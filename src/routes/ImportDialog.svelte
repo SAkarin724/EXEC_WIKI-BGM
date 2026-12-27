@@ -48,11 +48,13 @@
 	let reviewRequest = $state<{ data: CreditReviewData } | null>(null);
 	let reviewBusy = $state(false);
 	let reviewError = $state<string | null>(null);
+	let importError = $state<string | null>(null);
 	let pendingReview: { source: ImportSource; opts: Record<string, any> } | null = null;
 	let importAttempt = 0;
 
-	// 关闭导入窗即作废仍在准备的请求；重新打开后，旧响应不能自行弹出审查窗。
+	// 每次开关都清掉上一轮的失败提示；关闭时还要作废仍在准备的请求。
 	$effect(() => {
+		importError = null;
 		if (!show) importAttempt++;
 	});
 
@@ -87,6 +89,7 @@
 		const source = currentSource!;
 		const opts: Record<string, any> = { ...currentSourceOptions };
 		const attempt = ++importAttempt;
+		importError = null;
 
 		if (source.review) {
 			let reviewData: CreditReviewData | null = null;
@@ -109,7 +112,14 @@
 		}
 
 		if (attempt !== importAttempt || !show) return;
-		await source.apply(opts, editor);
+		try {
+			await source.apply(opts, editor);
+		} catch (e) {
+			// Button 只会把 onclick 的拒绝打印到控制台，这里必须留下弹窗内的可见反馈。
+			if (attempt !== importAttempt || !show) return;
+			const message = e instanceof Error ? e.message : String(e ?? '');
+			importError = message.trim() || '未知错误';
+		}
 	}
 
 	async function confirmReview(decisions: CreditReviewDecision[], relations: ReviewRelations) {
@@ -160,6 +170,11 @@
 		<input
 			type="text"
 			bind:value={importURL}
+			oninput={() => {
+				// 换了地址就作废旧请求，别把旧地址的失败提示带到新来源。
+				importAttempt++;
+				importError = null;
+			}}
 			onkeypress={(e) =>
 				e.key === 'Enter' && document.getElementById('btn-external-import')?.click()}
 			class="flex-grow-1 input-bgm text-sm p-2"
@@ -175,6 +190,14 @@
 			来吧
 		</Button>
 	</div>
+	{#if importError}
+		<div
+			role="alert"
+			class="mt-2 px-3 py-2 rounded-md text-sm break-words border-solid border-1 border-[#d17a7a] bg-[#fff1f1] text-[#8a2d2d]"
+		>
+			导入没有完成：{importError}。可修正后重试。
+		</div>
+	{/if}
 	{#if currentSource === undefined}
 		<p class="text-sm">未识别到导入源</p>
 	{:else if currentSource}

@@ -25,6 +25,7 @@
 	import Dialog from '$lib/Dialog.svelte';
 	import Title from './Title.svelte';
 	import Cover from './Cover.svelte';
+	import SubjectRelations from './SubjectRelations.svelte';
 	import { processCoverImage, type ProcessedCover } from './coverImage.ts';
 	import { pushState, type ContentState } from './History.svelte';
 	import { type BGMSession, refreshSession } from '$lib/bangumiSession';
@@ -39,6 +40,7 @@
 	} from './trackInfoWriter.ts';
 	import { localStorage$state } from './utils.svelte.ts';
 	import { durationValueForTracks, type TrackInfoWriteOptions } from '$lib/importSource/common';
+	import { toExportedSubjectRelation, type RelatedSubjectItem } from '$lib/subjectRelationTypes';
 
 	interface EditorProps {
 		/** 指定条目时自动导入；null 表示地址中的条目 ID 无效，未传则保持普通编辑模式。 */
@@ -112,8 +114,15 @@
 	function resetDraftState(resetInfoBox = true) {
 		setState(undefined, { resetInfoBox });
 		coverState = null;
+		setSubjectRelationsFromEditor([]);
+		// 长按清空/替换导入时通知关联条目侧栏复位搜索、结果、折叠与输入状态。
+		subjectRelationsReset += 1;
 		dupResolution.clear();
 		removedRela.clear();
+	}
+	/** Bangumi 导入的一次性关联整体替换当前草稿的选择，不与旧关联合并。 */
+	function setSubjectRelationsFromEditor(items: RelatedSubjectItem[]) {
+		subjectRelations = items.map((item) => ({ ...item }));
 	}
 
 	function clear() {
@@ -185,6 +194,7 @@
 			trackList: trackList.length > 1 ? trackList : trackList[0],
 			trackTable,
 			relaTable,
+			subjectRelations: subjectRelations.map(toExportedSubjectRelation),
 			...(includeCover && coverState ? { cover: coverState.dataUrl } : {})
 		};
 	}
@@ -372,6 +382,9 @@
 	// Cover image for the entry being packed. Kept in memory only (it can be
 	// several MB) and reset by "再来一张", so it never leaks into the next entry.
 	let coverState = $state<ProcessedCover | null>(null);
+	// 关联条目只存在内存里：不写历史、设置备份或 localStorage 草稿。
+	let subjectRelations = $state<RelatedSubjectItem[]>([]);
+	let subjectRelationsReset = $state(0);
 	let session = localStorage$state<BGMSession>(
 		'wiki-write-session',
 		{ token: '', expiresAt: 0 },
@@ -494,6 +507,9 @@
 		pushWarning: (warning: string) => {
 			toast(warning, { alert: true });
 		},
+		setSubjectRelations: (items: RelatedSubjectItem[]) => {
+			setSubjectRelationsFromEditor(items);
+		},
 		done: () => {
 			showImportDialog = false;
 		}
@@ -523,6 +539,7 @@
 				trackInfoState.val.trim() ||
 				metaTagsState.val.trim() ||
 				coverState ||
+				subjectRelations.length > 0 ||
 				infoBox.differsFrom(settingsState.val.newInfoBox)
 		);
 	}
@@ -682,6 +699,7 @@
 	/>
 </Header>
 <main class="w-310 max-w-[95vw] lt-lg:w-200 lt-md:w-150 mx-auto my-4">
+	<SubjectRelations bind:items={subjectRelations} resetKey={subjectRelationsReset} />
 	<div class="flex flex-justify-between gap-5">
 		<LongpressButton class="w-33 text-lg" onclick={clear}>长按<wbr />再来一张</LongpressButton>
 		<Button class="w-20 text-lg" onclick={async () => (showImportDialog = true)}>导入…</Button>

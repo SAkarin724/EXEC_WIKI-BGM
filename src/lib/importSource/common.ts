@@ -1,4 +1,6 @@
 
+import type { RelatedSubjectItem } from "../subjectRelationTypes";
+
 export interface ImportSource {
     name: string;
     match: RegExp;
@@ -52,6 +54,8 @@ export interface AutoEditor {
     /** 从 URL 拉取封面图并设为当前条目的封面（失败时抛错） */
     setCover: (url: string) => Promise<void>;
     importRela: (pids: number[]) => Promise<void>;
+    /** 用导入结果覆盖当前草稿的一次性关联条目（不与旧选择合并）。 */
+    setSubjectRelations: (items: RelatedSubjectItem[]) => void;
     setSID: (sid: number) => void;
     pushWarning: (warning: string) => void;
     done: () => void;

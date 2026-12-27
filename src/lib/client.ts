@@ -4,6 +4,8 @@ export const WRITE_GATEWAY_ENDPOINT = 'https://exec-wiki-bgm-write-gateway.hya.m
 
 import { type Staff } from './db';
 import { durationToSeconds } from './importSource/common';
+import { isRelatedSubjectType, relatedSubjectKey, type RelatedSubjectItem, type RelatedSubjectType } from './subjectRelationTypes';
+import { resolveSubjectRelation } from './subjectRelationMapping';
 
 export interface SubjectInfo {
     name: string;
@@ -124,6 +126,131 @@ export async function getSubjectRelaPerson(sid: number): Promise<SubjectRelaPers
 export async function getSubjectRelaPIDList(sid: number): Promise<number[]> {
     const result = await getSubjectRelaPerson(sid);
     return Array.from(new Set(result.map((r) => r.id)));
+}
+
+function subjectRequestError(action: string, error: unknown): Error {
+    const detail = error instanceof Error ? error.message : String(error);
+    return new Error(`${action}失败：${detail}`);
+}
+
+async function readSubjectApiJson(response: Response, action: string): Promise<unknown> {
+    if (!response.ok) {
+        throw new Error(`${action}失败：HTTP ${response.status}`);
+    }
+    try {
+        return await response.json();
+    } catch {
+        throw new Error(`${action}失败：响应格式异常`);
+    }
+}
+
+/** 校验公开接口条目并映射为界面模型；字段不合法时返回 null。 */
+function toRelatedSubjectItem(raw: any): RelatedSubjectItem | null {
+    if (!raw || typeof raw !== 'object') return null;
+    if (!isRelatedSubjectType(raw.type) || !Number.isInteger(raw.id) || raw.id <= 0) return null;
+    if (typeof raw.name !== 'string') return null;
+    const name = entityUnescape(raw.name).trim();
+    if (!name) return null;
+    const item: RelatedSubjectItem = { id: raw.id, type: raw.type, name };
+    if (typeof raw.name_cn === 'string') {
+        const nameCn = entityUnescape(raw.name_cn).trim();
+        if (nameCn) item.nameCn = nameCn;
+    }
+    const small = raw.images?.small;
+    const grid = raw.images?.grid;
+    if (typeof small === 'string' && small.trim()) item.image = small.trim();
+    else if (typeof grid === 'string' && grid.trim()) item.image = grid.trim();
+    return item;
+}
+
+/** 搜索 Bangumi 条目；空关键词或非法类型直接返回 []，失败时抛出可读错误。 */
+export async function searchSubjects(keyword: string, type: RelatedSubjectType): Promise<RelatedSubjectItem[]> {
+    const query = keyword.trim();
+    if (query === '' || !isRelatedSubjectType(type)) return [];
+    const action = '搜索条目';
+    let response: Response;
+    try {
+        const request = new Request(`${BGMAPI_ENDPOINT}/v0/search/subjects?limit=20`, {
+            method: 'POST',
+            mode: 'cors',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ keyword: query, filter: { type: [type] } }),
+        });
+        response = await FETCHERS.BGMAPI.dispatch(request);
+    } catch (error) {
+        throw subjectRequestError(action, error);
+    }
+    const payload = await readSubjectApiJson(response, action);
+    const data = (payload as { data?: unknown } | null)?.data;
+    if (!Array.isArray(data)) throw new Error(`${action}失败：响应格式异常`);
+    const seen = new Set<string>();
+    const items: RelatedSubjectItem[] = [];
+    for (const raw of data) {
+        const item = toRelatedSubjectItem(raw);
+        if (!item) continue;
+        const key = relatedSubjectKey(item.type, item.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push(item);
+    }
+    return items;
+}
+
+/** 读取某一已有条目的关联条目；只保留可展示的类型，并保留公开接口的关系名。 */
+export async function getSubjectRelations(subjectId: number): Promise<RelatedSubjectItem[]> {
+    const action = '读取关联条目';
+    if (!Number.isInteger(subjectId) || subjectId <= 0) {
+        throw new Error(`${action}失败：条目 ID 无效`);
+    }
+    let response: Response;
+    try {
+        const request = new Request(`${BGMAPI_ENDPOINT}/v0/subjects/${subjectId}/subjects`, {
+            method: 'GET',
+            mode: 'cors',
+        });
+        response = await FETCHERS.BGMAPI.dispatch(request);
+    } catch (error) {
+        throw subjectRequestError(action, error);
+    }
+    const payload = await readSubjectApiJson(response, action);
+    if (!Array.isArray(payload)) throw new Error(`${action}失败：响应格式异常`);
+    const seen = new Set<string>();
+    const items: RelatedSubjectItem[] = [];
+    for (const raw of payload) {
+        const item = toRelatedSubjectItem(raw);
+        if (!item) continue;
+        const key = relatedSubjectKey(item.type, item.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const relation = typeof raw.relation === 'string' ? entityUnescape(raw.relation) : '';
+        Object.assign(item, resolveSubjectRelation(item.type, relation));
+        items.push(item);
+    }
+    return items;
+}
+
+/** 按 Bangumi 条目 ID 读取条目，类型以接口返回的 type 为准（用于直接按 ID 添加时自动识别大类）。 */
+export async function getSubjectById(subjectId: number): Promise<RelatedSubjectItem> {
+    const action = '读取条目';
+    if (!Number.isInteger(subjectId) || subjectId <= 0) {
+        throw new Error(`${action}失败：条目 ID 无效`);
+    }
+    let response: Response;
+    try {
+        const request = new Request(`${BGMAPI_ENDPOINT}/v0/subjects/${subjectId}`, {
+            method: 'GET',
+            mode: 'cors',
+        });
+        response = await FETCHERS.BGMAPI.dispatch(request);
+    } catch (error) {
+        throw subjectRequestError(action, error);
+    }
+    const payload = await readSubjectApiJson(response, action);
+    const item = toRelatedSubjectItem(payload);
+    if (!item) {
+        throw new Error(`${action}失败：条目不存在、类型不受支持或响应格式异常`);
+    }
+    return item;
 }
 
 async function getWikiHistory(cat: string, username: string, page: number): Promise<{ ids: number[], maxPage: number }> {

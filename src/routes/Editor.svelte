@@ -306,18 +306,32 @@
 		resetDurationSync();
 	}
 
-	async function onUpdate(release: RawRelease) {
+	let releaseParseSeq = 0;
+
+	function onUpdate(release: RawRelease) {
 		currentRawRelease = release;
 	}
 	$effect(() => {
 		// Update currentRelease (for Preview) whenever currentRawRelease or settingsState changes
+		const rawRelease = currentRawRelease;
 		const options = preserveCircleParenthesesOnNextParse
 			? { ...settingsState.val, shouldCleanCircleParentheses: false }
 			: settingsState.val;
-		Release.fromRawRelease(currentRawRelease, options).then((release) => {
-			currentRelease = release;
-			preserveCircleParenthesesOnNextParse = false;
-		});
+		// 只在启动任务时消费；较早的解析稍后完成，不能影响后续任务。
+		preserveCircleParenthesesOnNextParse = false;
+		const seq = ++releaseParseSeq;
+		Release.fromRawRelease(rawRelease, options).then(
+			(release) => {
+				if (seq !== releaseParseSeq) return;
+				currentRelease = release;
+			},
+			(error) => {
+				if (seq !== releaseParseSeq) return;
+				// 失败后不保留上一版预览，避免旧曲目被当成当前输入导出或提交。
+				currentRelease = new Release();
+				toast(`曲目解析失败：${error instanceof Error ? error.message : String(error)}`, { alert: true });
+			}
+		);
 	});
 	$effect(() => {
 		// Update infoBoxState whenever currentRelease or dupResolution changes
@@ -646,6 +660,7 @@
 	});
 
 	onDestroy(() => {
+		releaseParseSeq++;
 		autoImportSeq++;
 		if (overwritePrompt) answerOverwrite(false);
 	});

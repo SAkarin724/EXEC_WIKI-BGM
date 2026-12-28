@@ -17,6 +17,7 @@
 	import {
 		EditorState,
 		StateEffect,
+		Transaction,
 		type TransactionSpec,
 		type Extension
 	} from '@codemirror/state';
@@ -203,8 +204,16 @@
 		if (view.state.doc.toString() === (value ?? '')) return;
 
 		update_from_prop = true;
-		view.setState(create_editor_state(value));
-		update_from_prop = false;
+		try {
+			// 外部整篇替换也走事务，语言解析器才会收到新文档并发出 onUpdate。
+			// 重建 EditorState 绕过解析通知，预览会停在上一版，直到本机输入才恢复。
+			view.dispatch({
+				changes: { from: 0, to: view.state.doc.length, insert: value ?? '' },
+				annotations: Transaction.addToHistory.of(false)
+			});
+		} finally {
+			update_from_prop = false;
+		}
 	}
 
 	function handle_change(): void {

@@ -676,39 +676,37 @@
 								class="review-code-wrap {viewMode === 'lookup' ? 'is-behind-lookup' : ''}"
 								aria-hidden={viewMode === 'lookup'}
 							>
-								{#key currentIndex}
-									<RkgkEditor
-										bind:value={sections[currentIndex].text}
-										onUpdate={ignoreRawRelease}
-										writeTrackInfoFromRelease={writeTrackAnnotationStyle}
-										locateCommand={locate}
-										onready={onEditorReady}
-										oncaretlinechange={onEditorLine}
-										reviewModifiedLines={currentMarkedLines}
-										editorClass="review-code-editor"
-										styles={{
-											'&': {
-												height: '100%',
-												backgroundColor: '#FFFEFB',
-												fontSize: '13px'
-											},
-											'.cm-scroller': { backgroundColor: '#FFFEFB' },
-											'.cm-gutters': { backgroundColor: '#FFFEFB', color: '#A79EA2', border: 'none' },
-											'.cm-activeLine': { backgroundColor: 'transparent' },
-											'.cm-activeLineGutter': { backgroundColor: 'transparent' },
-											'.cm-line': { borderRadius: '4px', padding: '0 8px' },
-											'.cm-line.cm-review-modified-line': { backgroundColor: '#FEF3C7' },
-											'.cm-line.cm-review-focus-line': {
-												backgroundColor: '#FFF8FA',
-												boxShadow: 'inset 0 0 0 1px #C8587D'
-											},
-											'.cm-line.cm-review-modified-line.cm-review-focus-line': {
-												backgroundColor: '#FEF3C7',
-												boxShadow: 'inset 0 0 0 1px #C8587D'
-											}
-										}}
-									/>
-								{/key}
+								<RkgkEditor
+									bind:value={sections[currentIndex].text}
+									onUpdate={ignoreRawRelease}
+									writeTrackInfoFromRelease={writeTrackAnnotationStyle}
+									locateCommand={locate}
+									onready={onEditorReady}
+									oncaretlinechange={onEditorLine}
+									reviewModifiedLines={currentMarkedLines}
+									editorClass="review-code-editor"
+									styles={{
+										'&': {
+											height: '100%',
+											backgroundColor: '#FFFEFB',
+											fontSize: '13px'
+										},
+										'.cm-scroller': { backgroundColor: '#FFFEFB' },
+										'.cm-gutters': { backgroundColor: '#FFFEFB', color: '#A79EA2', border: 'none' },
+										'.cm-activeLine': { backgroundColor: 'transparent' },
+										'.cm-activeLineGutter': { backgroundColor: 'transparent' },
+										'.cm-line': { borderRadius: '4px', padding: '0 8px' },
+										'.cm-line.cm-review-modified-line': { backgroundColor: '#FEF3C7' },
+										'.cm-line.cm-review-focus-line': {
+											backgroundColor: '#FFF8FA',
+											boxShadow: 'inset 0 0 0 1px #C8587D'
+										},
+										'.cm-line.cm-review-modified-line.cm-review-focus-line': {
+											backgroundColor: '#FEF3C7',
+											boxShadow: 'inset 0 0 0 1px #C8587D'
+										}
+									}}
+								/>
 							</div>
 
 							{#if viewMode === 'lookup'}

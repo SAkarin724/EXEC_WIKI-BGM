@@ -1,11 +1,15 @@
 {
-  "version": "4",
+  "version": "5",
   "specifiers": {
-    "jsr:@b-fuze/deno-dom@*": "0.1.48"
+    "jsr:@b-fuze/deno-dom@*": "0.1.48",
+    "jsr:@std/yaml@*": "1.3.0"
   },
   "jsr": {
     "@b-fuze/deno-dom@0.1.48": {
       "integrity": "bf5b591aef2e9e9c59adfcbb93a9ecd45bab5b7c8263625beafa5c8f1662e7da"
+    },
+    "@std/yaml@1.3.0": {
+      "integrity": "b250103854378b8b36cbff0fe95aec017d3d9ce86b489c67605180c602fb4922"
     }
   }
 }

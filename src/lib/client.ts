@@ -5,7 +5,7 @@ export const WRITE_GATEWAY_ENDPOINT = 'https://exec-wiki-bgm-write-gateway.hya.m
 import { type Staff } from './db';
 import { durationToSeconds } from './importSource/common';
 import { isRelatedSubjectType, relatedSubjectKey, type RelatedSubjectItem, type RelatedSubjectType } from './subjectRelationTypes';
-import { resolveSubjectRelation } from './subjectRelationMapping';
+import { resolveSubjectRelation, subjectRelationCode } from './subjectRelationMapping';
 
 export interface SubjectInfo {
     name: string;
@@ -223,10 +223,38 @@ export async function getSubjectRelations(subjectId: number): Promise<RelatedSub
         if (seen.has(key)) continue;
         seen.add(key);
         const relation = typeof raw.relation === 'string' ? entityUnescape(raw.relation) : '';
-        Object.assign(item, resolveSubjectRelation(item.type, relation));
+        // 本侧只给得出对方类型名（如「游戏」）时，说明这条关联由对方条目登记，
+        // 真实类别要去对方条目的关系列表里找它指向本条目时写的名称。
+        let resolved = resolveSubjectRelation(relation);
+        if (subjectRelationCode(relation) === null) {
+            const reverseRelation = await readReverseRelationName(item.id, subjectId);
+            if (reverseRelation) resolved = resolveSubjectRelation(reverseRelation);
+        }
+        Object.assign(item, resolved);
         items.push(item);
     }
     return items;
+}
+
+/**
+ * 反查对方条目的关系列表，取它指向 subjectId 这条关系记录的名称。
+ * 只读、失败即返回空串：反查不到时由调用方归入「其他」，不影响导入本身。
+ */
+async function readReverseRelationName(targetId: number, subjectId: number): Promise<string> {
+    try {
+        const request = new Request(`${BGMAPI_ENDPOINT}/v0/subjects/${targetId}/subjects`, {
+            method: 'GET',
+            mode: 'cors',
+        });
+        const response = await FETCHERS.BGMAPI.dispatch(request);
+        if (!response.ok) return '';
+        const payload = await response.json();
+        if (!Array.isArray(payload)) return '';
+        const hit = payload.find((raw: any) => raw?.id === subjectId);
+        return typeof hit?.relation === 'string' ? entityUnescape(hit.relation) : '';
+    } catch {
+        return '';
+    }
 }
 
 /** 按 Bangumi 条目 ID 读取条目，类型以接口返回的 type 为准（用于直接按 ID 添加时自动识别大类）。 */

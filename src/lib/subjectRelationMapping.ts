@@ -1,12 +1,11 @@
-// 公开 API 的关系名称与各目标类型站内关系码之间的映射，供导入与测试共用。
+// 公开 API 的关系名称与站内音乐关系码之间的映射，供导入、界面与测试共用。
 
 import {
+	MUSIC_RELATION_OPTIONS,
 	OTHER_RELATION_NAME,
-	otherRelationCodeFor,
-	relationLabelFor,
-	relationOptionsFor,
-	type RelatedSubjectItem,
-	type RelatedSubjectType
+	OTHER_RELATION_CODE,
+	musicRelationLabel,
+	type RelatedSubjectItem
 } from './subjectRelationTypes';
 
 function normalizeRelationName(value: string): string {
@@ -14,75 +13,50 @@ function normalizeRelationName(value: string): string {
 }
 
 // 选项标签里的中英文名（如「角色歌 / Character Song」）拆开即可作为别名。
-const RELATION_LOOKUP: Record<RelatedSubjectType, Map<string, number>> = {
-	1: new Map(),
-	2: new Map(),
-	3: new Map(),
-	4: new Map(),
-	6: new Map()
-};
-
-// 公开 API 曾使用、但不在当前标签里的旧英文名。
-const EXTRA_RELATION_ALIASES: Partial<
-	Record<RelatedSubjectType, ReadonlyArray<readonly [number, readonly string[]]>>
-> = {
-	3: [[3001, ['Original Soundtrack']]]
-};
-
-for (const type of [1, 2, 3, 4, 6] as const) {
-	const lookup = RELATION_LOOKUP[type];
-	for (const option of relationOptionsFor(type)) {
-		for (const part of option.label.split(/[\/／、]/)) {
-			const alias = normalizeRelationName(part);
-			if (alias) lookup.set(alias, option.value);
-		}
-	}
-	for (const [code, aliases] of EXTRA_RELATION_ALIASES[type] ?? []) {
-		for (const alias of aliases) lookup.set(normalizeRelationName(alias), code);
+const RELATION_LOOKUP = new Map<string, number>();
+for (const option of MUSIC_RELATION_OPTIONS) {
+	for (const part of option.label.split(/[\/／、]/)) {
+		const alias = normalizeRelationName(part);
+		if (alias) RELATION_LOOKUP.set(alias, option.value);
 	}
 }
 
+// 公开 API 曾使用、但不在当前标签里的旧英文名。
+for (const alias of ['Original Soundtrack']) {
+	RELATION_LOOKUP.set(normalizeRelationName(alias), 3001);
+}
+
 /**
- * 把公开 API 的关系名称解析为目标类型对应的关系码。
+ * 把关系名称解析为音乐表里的关系码。
  * 输入可含中英文合并写法（如「原声集 / OST」）；认不出来时返回 null。
  */
-export function subjectRelationCode(
-	type: RelatedSubjectType,
-	relation: string | null | undefined
-): number | null {
+export function subjectRelationCode(relation: string | null | undefined): number | null {
 	if (typeof relation !== 'string') return null;
-	const lookup = RELATION_LOOKUP[type];
 	for (const part of relation.split(/[\/／、]/)) {
-		const code = lookup.get(normalizeRelationName(part));
+		const code = RELATION_LOOKUP.get(normalizeRelationName(part));
 		if (code !== undefined) return code;
 	}
 	return null;
 }
 
-/** 音乐目标的关系名称解析；其余目标类型使用 subjectRelationCode。 */
-export function musicRelationCode(relation: string | null | undefined): number | null {
-	return subjectRelationCode(3, relation);
-}
-
 /**
- * 将公开 API 的关系名落成一次性关联条目的字段。
- * 已知名称映射为该目标类型的站内数值码与规范标签；
- * 未知名称归入该类型的「其他」，并保留接口返回的原名称。
+ * 将关系名落成一次性关联条目的字段。
+ * 已知名称映射为音乐关系码与规范标签；
+ * 未知名称归入「其他」，并保留接口返回的原名称。
  */
 export function resolveSubjectRelation(
-	targetType: RelatedSubjectType,
 	relation: string | null | undefined
 ): Pick<RelatedSubjectItem, 'relationType' | 'relationName'> {
 	const relationName = typeof relation === 'string' ? relation.trim() : '';
-	const code = subjectRelationCode(targetType, relationName);
+	const code = subjectRelationCode(relationName);
 	if (code === null) {
 		return {
-			relationType: otherRelationCodeFor(targetType),
+			relationType: OTHER_RELATION_CODE,
 			relationName: relationName || OTHER_RELATION_NAME
 		};
 	}
 	return {
 		relationType: code,
-		relationName: relationLabelFor(targetType, code) ?? relationName
+		relationName: musicRelationLabel(code) ?? relationName
 	};
 }

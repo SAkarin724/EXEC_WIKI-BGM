@@ -6965,8 +6965,11 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         4: "game",
         6: "real"
     };
-    // 音乐目标条目可提交的关系类别（与原网页面的 option value 一致）
-    const MUSIC_SUBJECT_RELATION_TYPE_CODES = new Set([3001, 3002, 3003, 3004, 3005, 3006, 3007, 3099]);
+    // 关系类别码不在本地留副本：这里只校验是正整数，是否真的可用一律由关联条目页的实际选项决定，
+    // 这样站内新增关系类别时无需改动本脚本。
+    function isUsableSubjectRelationTypeCode(value) {
+        return Number.isInteger(value) && value > 0;
+    }
     // 模板行里可能用来放「目标条目 id」的字段名（比较前会去掉大小写和非字母数字）
     const SUBJECT_RELATION_TARGET_FIELD_PRIORITY = [
         "relatedsubjectid",
@@ -7018,11 +7021,9 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
 
             const item = { id, type };
 
-            // 音乐目标类型才有已知的关系类别码；其余类型交给页面选项按名称解析
-            if (type === 3) {
-                const relationType = toPositiveIntegerOrNaN(entry.relationType);
-                if (MUSIC_SUBJECT_RELATION_TYPE_CODES.has(relationType)) item.relationType = relationType;
-            }
+            // 关系类别码只做数值校验；是否属于该目标类型、页面是否真的有这一项，都在提交前按页面选项再确认
+            const relationType = toPositiveIntegerOrNaN(entry.relationType);
+            if (isUsableSubjectRelationTypeCode(relationType)) item.relationType = relationType;
 
             const relationName = typeof entry.relationName === "string" ? entry.relationName.trim() : "";
             if (relationName) item.relationName = relationName;
@@ -7054,12 +7055,10 @@ html[data-theme="dark"] .bgm-staff-home-pr-item-meta {
         const list = Array.isArray(options) ? options : [];
         if (!item || !list.length) return "";
 
-        if (item.type === 3) {
-            const wanted = toPositiveIntegerOrNaN(item.relationType);
-            if (MUSIC_SUBJECT_RELATION_TYPE_CODES.has(wanted)) {
-                const byCode = list.find((option) => String(option.value) === String(wanted));
-                if (byCode) return String(byCode.value);
-            }
+        const wanted = toPositiveIntegerOrNaN(item.relationType);
+        if (isUsableSubjectRelationTypeCode(wanted)) {
+            const byCode = list.find((option) => String(option.value) === String(wanted));
+            if (byCode) return String(byCode.value);
         }
 
         const normalizeText = (value) =>

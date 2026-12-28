@@ -2,11 +2,11 @@
 	import { untrack } from 'svelte';
 	import { getSubjectById, searchSubjects } from '$lib/client';
 	import {
-		MUSIC_RELATION_OPTIONS,
-		OTHER_RELATION_CODE,
 		OTHER_RELATION_NAME,
 		RELATED_SUBJECT_TYPES,
 		RELATED_SUBJECT_TYPE_LABELS,
+		otherRelationCodeFor,
+		relationOptionsFor,
 		relatedSubjectKey,
 		type RelatedSubjectItem,
 		type RelatedSubjectType,
@@ -19,10 +19,6 @@
 		$props();
 
 	const BUTTON_ID = 'execwb-subject-relations';
-	const FALLBACK_OPTION: SubjectRelationOption = {
-		value: OTHER_RELATION_CODE,
-		label: OTHER_RELATION_NAME
-	};
 	const INVALID_SUBJECT_ID_MESSAGE = '请输入有效的 Bangumi 条目 ID';
 
 	let shown = $state(false);
@@ -63,20 +59,34 @@
 		return items.find((selected) => selected.type === item.type && selected.id === item.id);
 	}
 
-	function musicOption(code: number | undefined): SubjectRelationOption {
-		return MUSIC_RELATION_OPTIONS.find((option) => option.value === code) ?? FALLBACK_OPTION;
+	function relationOption(
+		type: RelatedSubjectType,
+		code: number | undefined
+	): SubjectRelationOption {
+		const options = relationOptionsFor(type);
+		return (
+			options.find((option) => option.value === code) ??
+			options.find((option) => option.value === otherRelationCodeFor(type)) ?? {
+				value: otherRelationCodeFor(type),
+				label: OTHER_RELATION_NAME
+			}
+		);
 	}
 
-	function normalizeMusicCode(code: number | undefined): number {
+	function normalizeRelationCode(type: RelatedSubjectType, code: number | undefined): number {
 		return (
-			MUSIC_RELATION_OPTIONS.find((option) => option.value === code)?.value ?? OTHER_RELATION_CODE
+			relationOptionsFor(type).find((option) => option.value === code)?.value ??
+			otherRelationCodeFor(type)
 		);
 	}
 
 	function resultRelationCode(item: RelatedSubjectItem): number {
 		const selected = findSelected(item);
-		if (selected) return normalizeMusicCode(selected.relationType);
-		return normalizeMusicCode(pendingRelations[relatedSubjectKey(item.type, item.id)]);
+		if (selected) return normalizeRelationCode(item.type, selected.relationType);
+		return normalizeRelationCode(
+			item.type,
+			pendingRelations[relatedSubjectKey(item.type, item.id)]
+		);
 	}
 
 	function coverSource(item: RelatedSubjectItem): string {
@@ -97,11 +107,8 @@
 			...(item.nameCn ? { nameCn: item.nameCn } : {}),
 			...(item.image ? { image: item.image } : {})
 		};
-		if (item.type === 3) {
-			const option = musicOption(code);
-			return { ...base, relationType: option.value, relationName: option.label };
-		}
-		return { ...base, relationName: OTHER_RELATION_NAME };
+		const option = relationOption(item.type, code);
+		return { ...base, relationType: option.value, relationName: option.label };
 	}
 
 	function toggleResult(item: RelatedSubjectItem) {
@@ -122,35 +129,41 @@
 		if (index !== -1) items.splice(index, 1);
 	}
 
-	function applyMusicRelation(item: RelatedSubjectItem, code: number) {
-		const option = musicOption(code);
+	function applySubjectRelation(item: RelatedSubjectItem, code: number) {
+		const option = relationOption(item.type, code);
 		item.relationType = option.value;
 		item.relationName = option.label;
 	}
 
 	function changeResultRelation(item: RelatedSubjectItem, code: number) {
-		pendingRelations[relatedSubjectKey(item.type, item.id)] = code;
+		const normalized = normalizeRelationCode(item.type, code);
+		pendingRelations[relatedSubjectKey(item.type, item.id)] = normalized;
 		const selected = findSelected(item);
-		if (selected) applyMusicRelation(selected, code);
+		if (selected) applySubjectRelation(selected, normalized);
 	}
 
 	function changeSelectedRelation(item: RelatedSubjectItem, code: number) {
-		pendingRelations[relatedSubjectKey(item.type, item.id)] = code;
-		applyMusicRelation(item, code);
+		const normalized = normalizeRelationCode(item.type, code);
+		pendingRelations[relatedSubjectKey(item.type, item.id)] = normalized;
+		applySubjectRelation(item, normalized);
 	}
 
-	// 导入的未知音乐关系归在 3099，但原始关系名仍需在已选列表中可见。
-	function isOtherRelationLabel(name: string): boolean {
+	// 导入的未知关系归入该类型的「其他」码，但原始关系名仍需在已选列表中可见。
+	function isOtherRelationLabel(type: RelatedSubjectType, name: string): boolean {
 		const key = name.replace(/\s+/g, '').toLowerCase();
-		const optionLabel = musicOption(OTHER_RELATION_CODE).label.replace(/\s+/g, '').toLowerCase();
-		return key === optionLabel || key === '其他' || key === 'other';
+		const otherLabel = relationOption(type, otherRelationCodeFor(type)).label;
+		if (key === otherLabel.replace(/\s+/g, '').toLowerCase()) return true;
+		return otherLabel
+			.split(/[\/／]/)
+			.map((part) => part.replace(/\s+/g, '').toLowerCase())
+			.includes(key);
 	}
 
 	function originalOtherRelationName(item: RelatedSubjectItem): string {
-		if (item.type !== 3) return '';
-		if (normalizeMusicCode(item.relationType) !== OTHER_RELATION_CODE) return '';
+		if (normalizeRelationCode(item.type, item.relationType) !== otherRelationCodeFor(item.type))
+			return '';
 		const name = item.relationName?.trim();
-		if (!name || isOtherRelationLabel(name)) return '';
+		if (!name || isOtherRelationLabel(item.type, name)) return '';
 		return name;
 	}
 
@@ -225,7 +238,7 @@
 				idNotice = '该条目已添加';
 				return;
 			}
-			items.push(toSelectedItem(found, OTHER_RELATION_CODE));
+			items.push(toSelectedItem(found, otherRelationCodeFor(found.type)));
 			idInput = '';
 		} catch (error) {
 			if (seq !== idRequestSeq) return;
@@ -452,27 +465,25 @@
 										{selected ? '已添加' : '添加'}
 									</button>
 								</div>
-								{#if item.type === 3}
-									<div class="flex items-center gap-2 pl-[3.75rem]">
-										<label
-											for={`result-relation-${item.type}-${item.id}`}
-											class="text-xs text-bgm-grey shrink-0"
-										>
-											关系类别
-										</label>
-										<select
-											id={`result-relation-${item.type}-${item.id}`}
-											class="input-bgm flex-1 min-w-0 p-1 text-xs bg-white"
-											value={resultRelationCode(item)}
-											onchange={(event) =>
-												changeResultRelation(item, Number(event.currentTarget.value))}
-										>
-											{#each MUSIC_RELATION_OPTIONS as option (option.value)}
-												<option value={option.value}>{option.label}</option>
-											{/each}
-										</select>
-									</div>
-								{/if}
+								<div class="flex items-center gap-2 pl-[3.75rem]">
+									<label
+										for={`result-relation-${item.type}-${item.id}`}
+										class="text-xs text-bgm-grey shrink-0"
+									>
+										关系类别
+									</label>
+									<select
+										id={`result-relation-${item.type}-${item.id}`}
+										class="input-bgm flex-1 min-w-0 p-1 text-xs bg-white"
+										value={resultRelationCode(item)}
+										onchange={(event) =>
+											changeResultRelation(item, Number(event.currentTarget.value))}
+									>
+										{#each relationOptionsFor(item.type) as option (option.value)}
+											<option value={option.value}>{option.label}</option>
+										{/each}
+									</select>
+								</div>
 							</li>
 						{/each}
 					</ul>
@@ -511,33 +522,29 @@
 								<div class="text-xs text-bgm-grey break-words">{secondaryName(item)}</div>
 							{/if}
 							<div class="mt-0.5 text-[11px] text-bgm-grey">{typeLabel(item.type)}</div>
-							{#if item.type === 3}
-								<div class="mt-1.5 flex items-center gap-2">
-									<label
-										for={`selected-relation-${item.type}-${item.id}`}
-										class="text-xs text-bgm-grey shrink-0"
-									>
-										关系类别
-									</label>
-									<select
-										id={`selected-relation-${item.type}-${item.id}`}
-										class="input-bgm flex-1 min-w-0 p-1 text-xs bg-white"
-										value={normalizeMusicCode(item.relationType)}
-										onchange={(event) =>
-											changeSelectedRelation(item, Number(event.currentTarget.value))}
-									>
-										{#each MUSIC_RELATION_OPTIONS as option (option.value)}
-											<option value={option.value}>{option.label}</option>
-										{/each}
-									</select>
+							<div class="mt-1.5 flex items-center gap-2">
+								<label
+									for={`selected-relation-${item.type}-${item.id}`}
+									class="text-xs text-bgm-grey shrink-0"
+								>
+									关系类别
+								</label>
+								<select
+									id={`selected-relation-${item.type}-${item.id}`}
+									class="input-bgm flex-1 min-w-0 p-1 text-xs bg-white"
+									value={normalizeRelationCode(item.type, item.relationType)}
+									onchange={(event) =>
+										changeSelectedRelation(item, Number(event.currentTarget.value))}
+								>
+									{#each relationOptionsFor(item.type) as option (option.value)}
+										<option value={option.value}>{option.label}</option>
+									{/each}
+								</select>
+							</div>
+							{#if originalOtherName}
+								<div class="mt-1 text-[11px] text-bgm-grey break-words">
+									原始关系：{originalOtherName}，已归入其他
 								</div>
-								{#if originalOtherName}
-									<div class="mt-1 text-[11px] text-bgm-grey break-words">
-										原始关系：{originalOtherName}，已归入其他
-									</div>
-								{/if}
-							{:else}
-								<div class="mt-1 text-xs text-bgm-grey">关系类别：其他（由站内页面确定）</div>
 							{/if}
 						</div>
 						<button

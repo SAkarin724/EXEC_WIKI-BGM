@@ -20,5 +20,6 @@ vite.config.ts.timestamp-*
 
 .tmp-inspect
 /.codebuddy
-
+/.tmp-credit-cases
+.tmp-credit-tree.mjs
 vitest.config.ts

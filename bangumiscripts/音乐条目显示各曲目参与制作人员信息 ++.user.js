@@ -232,6 +232,8 @@
         "录音",
         "混音",
         "母带制作",
+        "原作",
+        "脚本",
     ];
 
     const PREFIXABLE_LABEL_TO_ROLE = (() => {

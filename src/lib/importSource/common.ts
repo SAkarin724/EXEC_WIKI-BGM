@@ -98,7 +98,9 @@ export const PREFIXABLE_ROLES = [
     '合唱',
     '录音',
     '混音',
-    '母带制作'
+    '母带制作',
+    '原作',
+    '脚本'
 ] as const;
 
 /**

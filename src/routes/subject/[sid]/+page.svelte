@@ -11,7 +11,7 @@
 </script>
 
 <svelte:head>
-	<title>{autoSubjectId ? `${autoSubjectId} · ` : ''}EXEC_WIKI=BGM/.</title>
+	<title>EXEC_WIKI=BGM/.</title>
 </svelte:head>
 
 <Editor {autoSubjectId} />

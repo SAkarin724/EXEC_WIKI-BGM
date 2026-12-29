@@ -198,38 +198,41 @@
 			...(includeCover && coverState ? { cover: coverState.dataUrl } : {})
 		};
 	}
+	async function copyPackToClipboard(includeCover = false) {
+		// 只有「极速打包带走」带封面；普通打包、二连击和成功提示里的新按钮
+		// 都不带，免得几 MB 的封面 base64 白占剪贴板。
+		const data: Record<string, unknown> = marshal(includeCover);
+		// Ported from the userscript's `patchExportedJsonString`: attach the
+		// computed patch + policy so the clipboard JSON can be applied directly.
+		const useFullPatch = settingsState.val.defaultFullPatch;
+		const { patchText, patchContent } = buildSelectivePatch(
+			currentRelease,
+			name2staff,
+			useFullPatch
+		);
+		if (patchText) {
+			data.patch = patchText;
+			data.patchPolicy = useFullPatch ? 'full' : 'selective';
+			// 结构化 content：站内脚本可以直接把它提交给 repo，不必再解析 patch 文本。
+			// patch / patchPolicy 依旧保留，方便回退与后续修改。
+			// 新条目的 sid 是 0，这时不带 subjectId，交给站内脚本按实际条目补上。
+			data.patch_content = { ...patchContent, subjectId: sidState.val || undefined };
+		} else {
+			data.patch = '';
+			data.patchPolicy = 'none';
+		}
+		await navigator.clipboard.writeText(JSON.stringify(data));
+	}
 	async function pack() {
 		// Snapshot the modifier-driven intent up front: the clipboard write is
 		// awaited and the user may release the keys before it resolves.
 		const relaOnly = shouldPackRelaOnly;
 		const fastPack = shouldFastPack;
 		const thenOpen = shouldPackThenOpen;
-		// 只有「极速打包带走」带封面；普通打包与二连击不带，免得几 MB 的
-		// 封面 base64 白占剪贴板（它们对应的是编辑已有条目的流程）。
-		const data: Record<string, unknown> = marshal(fastPack);
 		if (relaOnly) {
-			await navigator.clipboard.writeText(data.relaTable as string);
+			await navigator.clipboard.writeText(marshal(false).relaTable as string);
 		} else {
-			// Ported from the userscript's `patchExportedJsonString`: attach the
-			// computed patch + policy so the clipboard JSON can be applied directly.
-			const useFullPatch = settingsState.val.defaultFullPatch;
-			const { patchText, patchContent } = buildSelectivePatch(
-				currentRelease,
-				name2staff,
-				useFullPatch
-			);
-			if (patchText) {
-				data.patch = patchText;
-				data.patchPolicy = useFullPatch ? 'full' : 'selective';
-				// 结构化 content：站内脚本可以直接把它提交给 repo，不必再解析 patch 文本。
-				// patch / patchPolicy 依旧保留，方便回退与后续修改。
-				// 新条目的 sid 是 0，这时不带 subjectId，交给站内脚本按实际条目补上。
-				data.patch_content = { ...patchContent, subjectId: sidState.val || undefined };
-			} else {
-				data.patch = '';
-				data.patchPolicy = 'none';
-			}
-			await navigator.clipboard.writeText(JSON.stringify(data));
+			await copyPackToClipboard(fastPack);
 		}
 		toast('已复制到剪贴板');
 		if (fastPack) {
@@ -536,6 +539,8 @@
 		message: ''
 	});
 	let autoImporting = $state(false);
+	let importedSubjectId = $state<number | null>(null);
+	let autoEditBusy = $state(false);
 	let overwritePrompt = $state.raw<{
 		sid: number;
 		title: string;
@@ -581,6 +586,7 @@
 
 	async function runAutoImport(sid: number, force = false) {
 		const seq = ++autoImportSeq;
+		importedSubjectId = null;
 		if (overwritePrompt) answerOverwrite(false);
 		if (!Number.isInteger(sid) || sid <= 0) {
 			autoImportStatus = { kind: 'error', message: '地址中的条目 ID 无效。' };
@@ -639,6 +645,7 @@
 
 			cancelPendingInfoBoxReset();
 			source.commit(prepared, opts, editor);
+			importedSubjectId = prepared.sid;
 			autoImportStatus = {
 				kind: 'success',
 				message: `已从 Bangumi 导入「${prepared.subjectInfo.name}」。`
@@ -651,6 +658,39 @@
 			};
 		} finally {
 			if (seq === autoImportSeq) autoImporting = false;
+		}
+	}
+
+	async function packAndOpenEdit() {
+		if (autoEditBusy) return;
+		const sid = importedSubjectId;
+		const seq = autoImportSeq;
+		if (autoImportStatus.kind !== 'success' || sid === null || sidState.val !== sid) return;
+		autoEditBusy = true;
+		let navigated = false;
+		try {
+			await copyPackToClipboard();
+			// 等待写入期间可能已开始重新导入或离开了成功状态，旧结果不能触发跳转。
+			if (
+				seq !== autoImportSeq ||
+				autoImportStatus.kind !== 'success' ||
+				importedSubjectId !== sid ||
+				sidState.val !== sid
+			) {
+				return;
+			}
+			navigated = true;
+			window.location.assign(`https://bgm.tv/subject/${sid}/edit_detail`);
+		} catch (error) {
+			console.error('打包失败：', error);
+			toast(
+				navigated
+					? '无法打开编辑页，当前信息已复制到剪贴板。'
+					: '打包失败，未跳转；请允许写入剪贴板后重试。',
+				{ alert: true }
+			);
+		} finally {
+			autoEditBusy = false;
 		}
 	}
 
@@ -673,6 +713,7 @@
 		if (sid === null || !Number.isInteger(sid) || sid <= 0) {
 			autoImportSeq++;
 			autoImporting = false;
+			importedSubjectId = null;
 			if (overwritePrompt) answerOverwrite(false);
 			autoImportStatus = { kind: 'error', message: '地址中的条目 ID 无效。' };
 			return;
@@ -769,7 +810,7 @@
 		<div
 			id="execwb-auto-import-status"
 			role={autoImportStatus.kind === 'error' ? 'alert' : 'status'}
-			class="mt-2 px-3 py-2 rounded-md text-sm flex items-center gap-3 border-solid border-1 {autoImportStatus.kind === 'error'
+			class="mt-2 px-3 py-2 rounded-md text-sm flex flex-wrap items-center gap-3 border-solid border-1 {autoImportStatus.kind === 'error'
 				? 'border-[#e2a4a4] bg-[#fff1f1] text-[#8a2d2d]'
 				: autoImportStatus.kind === 'success'
 					? 'border-[#9ad29a] bg-[#edf9ed] text-[#2d6a2d]'
@@ -778,7 +819,18 @@
 			<span class="flex-grow-1">{autoImportStatus.message}</span>
 			{#if autoImportStatus.kind === 'loading'}
 				<img src="/loading.gif" alt="加载中" class="w-12 opacity-60" />
-			{:else if typeof autoSubjectId === 'number'}
+			{:else}
+				{#if autoImportStatus.kind === 'success' && importedSubjectId !== null && sidState.val === importedSubjectId}
+					<Button
+						class="text-sm shrink-0"
+						disabled={autoEditBusy}
+						title="先打包到剪贴板，再打开 Bangumi 编辑页"
+						onclick={packAndOpenEdit}
+					>
+						前往条目编辑
+					</Button>
+				{/if}
+				{#if typeof autoSubjectId === 'number'}
 				<Button
 					class="text-sm shrink-0"
 					disabled={autoImporting}
@@ -788,6 +840,7 @@
 				>
 					{autoImportStatus.kind === 'error' ? '重试' : '重新导入此条目'}
 				</Button>
+				{/if}
 			{/if}
 		</div>
 	{/if}

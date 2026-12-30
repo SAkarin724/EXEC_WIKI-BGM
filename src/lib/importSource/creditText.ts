@@ -31,16 +31,42 @@ export function displayRole(roleId: string): string {
 	return roleId.startsWith('custom-') ? roleId.slice(7) : roleId;
 }
 
-/** 与 `lyricCredits.ts` 切人名用同一套分隔符，额外容忍半角/全角逗号（人工手填常用） */
+/**
+ * 与 `lyricCredits.ts` 切人名用同一套分隔符，额外容忍半角/全角逗号（人工手填常用）。
+ *
+ * 括号内的分隔符不切：`La prière (棗いつき, 藍月なくる, nayuta)` 是一条组合写法，
+ * 括号里是它的成员列表，拆开就再也拼不回完整写法了。
+ */
 export function splitNames(text: string): string[] {
 	return Array.from(
 		new Set(
-			text
-				.split(/[/／、＆&;；,，]+/)
+			splitOutsideParens(text)
 				.map((s) => s.trim())
 				.filter(Boolean)
 		)
 	);
+}
+
+/** 按列表分隔符切分，但不切进 `()` / `（）` 内部 */
+function splitOutsideParens(text: string): string[] {
+	const parts: string[] = [];
+	let buf = '';
+	let depth = 0;
+
+	for (const ch of text) {
+		if (ch === '(' || ch === '（') depth++;
+		else if (ch === ')' || ch === '）') depth = Math.max(0, depth - 1);
+
+		if (depth === 0 && /[/／、＆&;；,，]/.test(ch)) {
+			parts.push(buf);
+			buf = '';
+			continue;
+		}
+		buf += ch;
+	}
+
+	parts.push(buf);
+	return parts;
 }
 
 /** 歌词按行拆开（去空白行），对照与高亮都用它 */

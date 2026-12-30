@@ -3,6 +3,7 @@ import { orderedEntries } from '$lib/bangumiUtils';
 import type { Credits } from './common';
 import { creatorUnitNames, isComposedName } from '../../routes/artistJoiner';
 import { circleHeadNames } from '../../routes/circleCredit';
+import { groupMemberNames } from '../../routes/groupCredit';
 import { starringCvNames } from '../../routes/starringCredit';
 import { Match } from '../../routes/disambiguation';
 
@@ -40,7 +41,8 @@ export function collectRelationNames(credits: Credits, useArtistJoiners = true):
 				...Object.values(credits).flat(),
 				...creatorUnitNames(records, { artistRole: '艺术家', useArtistJoiners }),
 				...starringCvNames(records),
-				...circleHeadNames(records)
+				...circleHeadNames(records),
+				...groupMemberNames(records)
 			].filter((name) => name.trim() !== '')
 		)
 	);

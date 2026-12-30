@@ -3,6 +3,7 @@
 	import { Match, type ResolvedRelaMap } from './disambiguation';
 	import { resolveArtistUnits, resolvePlainStarring, shouldJoinStarring } from './artistJoiner';
 	import { splitCircleCredit } from './circleCredit';
+	import { groupMemberSegments, splitGroupMembers } from './groupCredit';
 	import { orderedEntries } from '$lib/bangumiUtils';
 	import { secondsToTrackDuration } from '$lib/importSource/common';
 
@@ -87,6 +88,17 @@
 	 * 返回 null 表示不是这类写法，按整条名字渲染。
 	 */
 	function representParts(name: string, allowComposed = true): (NameInfo | string)[] | null {
+		// 组合写法（`La prière (棗いつき, nayuta)`）：组合名纯文本，成员逐个渲染（可带链接）
+		const group = splitGroupMembers(name);
+		if (group) {
+			return [
+				group.head,
+				group.open,
+				...groupMemberSegments(group).map(({ raw, member }) => (member ? representName(member) : raw)),
+				group.close
+			];
+		}
+
 		// 团体标注（`早餐 @A8RECORDS`）：`@` 左边按普通名字渲染（可带链接），
 		// `@团体` 原样显示；和 starring 一样不受艺术家开关影响
 		const atCircle = splitCircleCredit(name);

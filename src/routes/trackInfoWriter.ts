@@ -5,6 +5,7 @@ import { hasArtistJoinerSyntax, isComposedName, matchCreatorUnits, resolvePlainS
 import { isQuotedCreatorName } from "./nameQuoting";
 import { splitStarringCredit } from "./starringCredit";
 import { splitCircleCredit } from "./circleCredit";
+import { groupMemberSegments, renderGroupMembers, splitGroupMembers } from "./groupCredit";
 import type { ResolvedRelaMap } from "./disambiguation";
 import { orderedEntries } from "$lib/bangumiUtils";
 
@@ -207,6 +208,13 @@ export function fromFormalRelease(rf: Readonly<FormalRelease>, name2staff?: Reso
                 return;
             }
 
+            // 组合写法（`La prière (棗いつき, nayuta)`）：成员命中就按原写法写出
+            const group = splitGroupMembers(name);
+            if (group && group.members.some((member) => name2staff.get(member)?.[0])) {
+                credit[role].push(stripRedundantAlias(name));
+                return;
+            }
+
             // 团体标注（`早餐 @A8RECORDS`）：只有 `@` 左边的人名参与关联，
             // 命中时保留整条写法（团体名照常显示、不带 ref）。
             const atCircle = splitCircleCredit(name);
@@ -243,6 +251,13 @@ export function fromFormalRelease(rf: Readonly<FormalRelease>, name2staff?: Reso
 export { splitStarringCredit, starringCvNames, STARRING_WORD } from './starringCredit';
 
 export function nameEscape(n: string): string {
+    // 组合写法（`La prière (棗いつき, 藍月なくる, nayuta)`）：组合名与成员逐个转义，
+    // 括号与分隔符保留原文；整条不套书名号，否则组合写法会被直接破坏。
+    const group = splitGroupMembers(n);
+    if (group) {
+        return `${escapePlainName(group.head)}${renderGroupMembers(group, escapePlainName)}`;
+    }
+
     // 团体标注（`早餐 @A8RECORDS`）：`@` 左边单独转义，`@团体` 原样留在外面。
     // 左边需要加书名号时补一个空格，避免 `》@` 粘在一起导致再次解析失败。
     const atCircle = splitCircleCredit(n);

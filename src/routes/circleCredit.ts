@@ -17,6 +17,7 @@
  */
 
 import { isQuotedCreatorName } from './nameQuoting';
+import { isReservedParenContent, RE_TRAILING_PAREN, splitGroupMembers } from './groupCredit';
 
 export type CircleSplitKind = 'at' | 'paren';
 
@@ -46,15 +47,6 @@ function findAtMark(text: string): number {
 	return -1;
 }
 
-/** 尾部括号：`kaztora (森羅万象)` / `kaztora(森羅万象)` */
-const RE_TRAILING_PAREN = /\s*[（(]([^()（）]*)[)）]\s*$/;
-
-/** 曲目区间 / CV 标注之类的括号内容不是团体名 */
-function isReservedParenContent(content: string): boolean {
-	return (
-		/^(?:tr|m)?\.?\s*\d[\d,.\-\s]*$/i.test(content) || /^(?:cv)(?:\s*[：:.．]|$)/i.test(content)
-	);
-}
 
 /**
  * 团体标注和前面人名之间的空白只保留一个。
@@ -120,6 +112,9 @@ export function splitCircleCredit(name: string): CircleSplit | null {
 	const text = String(name ?? '');
 	if (!text.trim() || isQuotedCreatorName(text)) return null;
 
+	// 括号里是成员列表（`La prière (棗いつき, nayuta)`）时不是团体标注，交回组合名处理
+	if (splitGroupMembers(text)) return null;
+
 	return splitAtMark(text) ?? splitTrailingParen(text);
 }
 
@@ -145,6 +140,9 @@ export function normalizeAtCircleCredit(name: string): string {
 export function hasCircleSyntax(name: string): boolean {
 	const text = String(name ?? '');
 	if (!text.trim()) return false;
+
+	// 成员列表写法不算团体标注（它由 `groupCredit` 负责，写出去不加书名号）
+	if (splitGroupMembers(text)) return false;
 
 	const at = findAtMark(text);
 	if (at > 0 && text.slice(0, at).trim() && text.slice(at + 1).trim()) return true;

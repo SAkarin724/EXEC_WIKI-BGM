@@ -33,6 +33,7 @@ import { orderedEntries } from '$lib/bangumiUtils';
 import { type SubjectRelaPerson } from '$lib/client';
 import { nameEscape } from './trackInfoWriter';
 import { splitCircleCredit } from './circleCredit';
+import { groupMemberSegments, splitGroupMembers } from './groupCredit';
 import { sortByCreditOrder } from './creditOrder';
 import {
 	type StaffPatchContent,
@@ -87,6 +88,19 @@ function shouldExport(
 	// 团体标注（`早餐 @A8RECORDS`）：选择性规则照常套在 `@` 左边的人名上，
 	// 团体名不参与判定（它本来就不该有 ref）。
 	const target = splitCircleCredit(name)?.name ?? name;
+
+	// 组合写法（`La prière (棗いつき, nayuta)`）：按成员逐个判断，组合名本身不关联
+	const group = splitGroupMembers(name);
+	if (group) {
+		return group.members.some((member) => {
+			const hit = name2staff.get(member);
+			const staff = hit?.[0];
+			const m: Match = hit?.[1] ?? Match.None;
+			if (!staff || m === Match.None || m === Match.Conflict) return true;
+			return (aliasIndex.get(staff.id)?.size ?? 0) > 1;
+		});
+	}
+
 	const match = name2staff.get(target);
 	// 2. Not in the relation DB (no person href) -> export.
 	// 连接词 / 角色写法（`A feat. B` / `A & B` / `角色 starring 声优`）整体查不到，
@@ -248,6 +262,32 @@ function buildCreditItem(
 	release: Readonly<Release>,
 	allowComposed = true
 ): StaffPatchItem {
+	// 组合写法（`La prière (棗いつき, 藍月なくる, nayuta)`）：组合名只作文本，
+	// 括号内成员各自带 ref，分隔符与括号保持原文
+	const group = splitGroupMembers(name);
+	if (group) {
+		const parts: PatchPart[] = [{ ref: null, text: group.head }, group.open];
+
+		groupMemberSegments(group).forEach(({ raw, member }) => {
+			if (!member) {
+				parts.push(raw);
+				return;
+			}
+
+			const lead = /^\s*/.exec(raw)?.[0] ?? '';
+			const trail = /\s*$/.exec(raw)?.[0] ?? '';
+			if (lead) parts.push(lead);
+
+			const staff = name2staff.get(member)?.[0];
+			const ref = staff ? `p:${staff.id}` : null;
+			parts.push(...(nameSegments(member, staff, ref) ?? [{ ref, text: stripRedundantAlias(member) }]));
+			if (trail) parts.push(trail);
+		});
+
+		parts.push(group.close);
+		return { parts };
+	}
+
 	// 团体标注（`早餐 @A8RECORDS`）：`@` 左边照常构造成 item，
 	// `@团体` 单独作为一个纯文本 part —— 显示端可以按需隐藏 / 展示团体。
 	const atCircle = splitCircleCredit(name);
@@ -453,15 +493,21 @@ function buildRelaData(
 		if (relation.startsWith("custom-")) continue; // custom roles are not in BGM rela
 		const eps = parts.length === 0 ? "" : isMultiDisc ? multiDiscPageNoJoin(parts) : pagenoJoin(parts[0]);
 
+		// 组合写法（`La prière (棗いつき, nayuta)`）：只有括号内的成员参与关联
+		const group = splitGroupMembers(name);
 		// 团体标注（`早餐 @A8RECORDS`）：只有 `@` 左边的人名参与关联
 		const target = splitCircleCredit(name)?.name ?? name;
 		// 角色曲老写法（`角色 starring 声优`）：只有声优参与关联
-		const starring = resolvePlainStarring(target);
+		const starring = group ? null : resolvePlainStarring(target);
 		// 连接词写法（`A feat. B`）：艺术家职位才认艺术家专用连接词（受开关控制）；
 		// 关掉时回退成通用分隔（`& / × / +`），其他职位同样只认通用分隔
-		const targets: [string, Staff | undefined][] = starring
-			? [[starring.cv, name2staff.get(starring.cv)?.[0]]]
-			: (matchCreatorUnits(
+		const targets: [string, Staff | undefined][] = group
+			? group.members.map(
+					(member) => [member, name2staff.get(member)?.[0]] as [string, Staff | undefined]
+				)
+			: starring
+				? [[starring.cv, name2staff.get(starring.cv)?.[0]]]
+				: (matchCreatorUnits(
 					target,
 					name2staff,
 					shouldJoinStarring(target),

@@ -15,6 +15,7 @@ import { type ResolvedRelaMap } from './disambiguation';
 import { isQuotedCreatorName } from './nameQuoting';
 import { RE_STARRING, STARRING_WORD, splitStarringCredit } from './starringCredit';
 import { hasCircleSyntax, splitCircleCredit } from './circleCredit';
+import { splitGroupMembers } from './groupCredit';
 
 export const ARTIST_JOINERS = ['feat.', 'ft', 'fw', 'vs', '+', 'with', '&', '×'];
 
@@ -235,7 +236,8 @@ export function isComposedName(name: string): boolean {
 	return Boolean(
 		resolvePlainStarring(name) ||
 			splitArtistUnits(name, shouldJoinStarring(name)) ||
-			splitCircleCredit(name)
+			splitCircleCredit(name) ||
+			splitGroupMembers(name)
 	);
 }
 
@@ -252,7 +254,10 @@ export function hasArtistJoinerSyntax(name: string): boolean {
 	if (!text.trim()) return false;
 
 	return Boolean(
-		RE_STARRING.test(text) || hasCircleSyntax(text) || splitArtistUnitsRaw(text, false, true)
+		RE_STARRING.test(text) ||
+			hasCircleSyntax(text) ||
+			!!splitGroupMembers(text) ||
+			splitArtistUnitsRaw(text, false, true)
 	);
 }
 

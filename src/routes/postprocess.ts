@@ -24,6 +24,12 @@ import {
 	normalizeAtCircleCredit,
 	splitCircleCredit
 } from './circleCredit';
+import {
+	groupMemberNames,
+	isStandaloneMemberParen,
+	renderGroupMembers,
+	splitGroupMembers
+} from './groupCredit';
 import { type CreditRef, type TrackCreatorOrder, sortByCreditOrder } from './creditOrder';
 
 export enum Role {
@@ -489,6 +495,9 @@ export class Release {
             // 团体标注（`早餐 @A8RECORDS`）：只把 `@` 左边的人名放进池子，
             // 团体名既不关联、也不作为条目出现在关联概览里。
             ...circleHeadNames(this.credits),
+            // 组合写法（`La prière (棗いつき, nayuta)`）：括号里的成员各自进池子，
+            // 组合名本身既不关联、也不作为条目出现在关联概览里。
+            ...groupMemberNames(this.credits),
         ])).filter((name) => name.trim() !== '');
 		const qr = await queryNameOrAliasBulk(allCreators);
 		this.relaMap = new Map(allCreators.map((creator, i) => [creator, qr[i]]));
@@ -588,6 +597,16 @@ export class Release {
 		if (atCircle) {
 			const staffName = name2staff?.get(atCircle.name)?.[0]?.name;
 			return `${formatUnit(atCircle.name, staffName)}${atCircle.suffix}`;
+		}
+
+		// 组合写法（`La prière (棗いつき, 藍月なくる, nayuta)`）：组合名只作文本，
+		// 括号内成员逐个格式化（补 `别名 (现名)`），分隔符与括号保持原文。
+		// 与 `@` 团体标注一样，不受艺术家开关影响。
+		const group = splitGroupMembers(name);
+		if (group) {
+			return `${formatUnit(group.head, undefined)}${renderGroupMembers(group, (member) =>
+				formatUnit(member, name2staff?.get(member)?.[0]?.name)
+			)}`;
 		}
 
 		// 艺术家开关关掉时：连接词写法整条保留，不做逐单元处理
@@ -762,20 +781,26 @@ export class Release {
 			const pbase = PREFIXABLE_ROLES.find((base) => roleID.startsWith(base + '-'));
 			if (pbase) roleID = pbase;
 			Object.entries(creators).forEach(([creator, pd]) => {
+				// 组合写法（`La prière (棗いつき, nayuta)`）：组合名不关联，括号内成员各自关联
+				const group = splitGroupMembers(creator);
 				// 团体标注（`早餐 @A8RECORDS`）：只关联 `@` 左边的人名
 				const target = splitCircleCredit(creator)?.name ?? creator;
 				// 角色曲老写法（`角色 starring 声优`）
-				const starring = resolvePlainStarring(target);
+				const starring = group ? null : resolvePlainStarring(target);
 				// 连接词写法（`A feat. B`）：艺术家职位才认艺术家专用连接词（受开关控制）；
 				// 关掉时回退成通用分隔（`& / × / +`），其他职位同样只认通用分隔
-				const targets: [string, Staff | undefined][] = starring
-					? [[starring.cv, name2staff.get(starring.cv)?.[0]]]
-					: (matchCreatorUnits(
-							target,
-							name2staff,
-							shouldJoinStarring(target),
-							roleID === Role.V && this.useArtistJoiner
-						) ?? [[target, name2staff.get(target)?.[0]]]);
+				const targets: [string, Staff | undefined][] = group
+					? group.members.map(
+							(member) => [member, name2staff.get(member)?.[0]] as [string, Staff | undefined]
+						)
+					: starring
+						? [[starring.cv, name2staff.get(starring.cv)?.[0]]]
+						: (matchCreatorUnits(
+								target,
+								name2staff,
+								shouldJoinStarring(target),
+								roleID === Role.V && this.useArtistJoiner
+							) ?? [[target, name2staff.get(target)?.[0]]]);
 
 				targets.forEach(([, staff]) => {
 					if (!staff) return;
@@ -927,6 +952,9 @@ function parseSongCredit(
 		// 团体标注（`早餐 @A8RECORDS`）：`@` 前的空格不是分隔符，两段属于同一条 credit
 		if (isAtCircleFragment(next.value)) return `${prev.value} ${next.value}`;
 
+		// 组合写法（`La prière` + `(棗いつき, nayuta)`）：括号成员列表单独成 token 时粘回去
+		if (isStandaloneMemberParen(next.value)) return `${prev.value} ${next.value}`;
+
 		const glue =
 			testEdge(prev, next) ||
 			isJoinerFragment(prev.value) ||
@@ -1076,7 +1104,8 @@ function parseSongCredit(
 				break;
             case "creator":
 				let name = cf.value;
-				if (trimCircle) {
+				// 组合写法（`La prière (棗いつき, nayuta)`）的括号是成员列表，不能当团体名清掉
+				if (trimCircle && !splitGroupMembers(name)) {
                     name = name.replace(/[(（].+[）)]$/, "").trim();
 				}
 				// 空/空白名字（例如行尾遗留分隔符补出的占位 creator）不进 credits：
